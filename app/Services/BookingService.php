@@ -166,7 +166,25 @@ class BookingService
                     || ! empty($data['is_custom_fare'])
                     || in_array($data['booking_category'] ?? '', [Booking::CATEGORY_MAN, Booking::CATEGORY_CORP, Booking::CATEGORY_TP], true);
 
-                if ($quote) {
+                if (! empty($data['manual_round_trip_charges']) && is_array($data['manual_round_trip_charges'])) {
+                    $totalAmount = isset($data['total_amount']) ? (float) $data['total_amount'] : 0.00;
+                    $pricingDetails = array_merge($data['manual_round_trip_charges'], [
+                        'total_amount' => $totalAmount,
+                        'manual_quote' => true,
+                        'custom_fare' => true,
+                        'rate_category' => $data['rate_category'],
+                        'vehicle_category' => $data['vehicle_category'] ?? null,
+                    ]);
+                } elseif (! empty($data['is_admin_booking']) && ($data['rate_category'] ?? '') === 'round_trip') {
+                    $totalAmount = isset($data['total_amount']) ? (float) $data['total_amount'] : 0.00;
+                    $pricingDetails = [
+                        'total_amount' => $totalAmount,
+                        'manual_quote' => true,
+                        'custom_fare' => ! empty($data['is_custom_fare']),
+                        'rate_category' => $data['rate_category'],
+                        'vehicle_category' => $data['vehicle_category'] ?? null,
+                    ];
+                } elseif ($quote) {
                     $ratePrice = $quote['price'];
                     $pricingDetails = array_merge($quote['details'], ['total_amount' => $quote['total_amount']]);
                     // Authoritative pricing: prevent client-side fare tampering

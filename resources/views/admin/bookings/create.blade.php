@@ -624,7 +624,7 @@
                     <div id="adminRouteLegsList" style="padding: 0.4rem 0.85rem; font-size: 11px; color: #1E40AF; display: flex; gap: 6px; flex-wrap: wrap;"></div>
                 </div>
 
-                <div class="grid grid-3 gap-3 mb-3">
+                <div class="grid grid-2 gap-3 mb-3">
                     <div class="form-group" id="vehicleCategoryGroup">
                         <div class="d-flex justify-between align-center mb-1">
                             <label for="vehicle_category" class="form-label mb-0" id="vehicleCategoryLabel">Vehicle Category *</label>
@@ -663,11 +663,45 @@
                         </select>
                         <input type="hidden" name="vehicle_model" id="admin_vehicle_model" value="{{ old('vehicle_model') }}">
                     </div>
+                </div>
 
-                    <div class="form-group" id="estimatedKmGroup" style="display: none;">
-                        <label for="estimated_km" class="form-label">Estimated round-trip distance (KM) *</label>
-                        <input type="number" min="0.01" step="0.1" name="estimated_km" id="estimated_km" class="form-control" value="{{ old('estimated_km') }}">
+                <!-- Round Trip Manual Fare Breakdown (All Fields Optional & Blank by Default) -->
+                <div id="roundTripManualChargesBox" style="display: {{ old('rate_category', isset($prefill) && $prefill->booking_type === 'Round-Trip' ? 'round_trip' : 'outstation') === 'round_trip' ? 'block' : 'none' }}; background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 1rem; margin-bottom: 1rem;">
+                    <div class="d-flex justify-between align-center flex-wrap gap-2 mb-2">
+                        <div style="font-size: 0.85rem; font-weight: 800; color: var(--dark-900); display: flex; align-items: center; gap: 6px;">
+                            <x-icon name="repeat" :size="15" /> Round Trip Fare Details (Manual &amp; Optional)
+                        </div>
+                        <span style="font-size: 0.725rem; color: var(--slate-500); font-weight: 600;">Saari fields optional hain — blank chhod sakte hain</span>
                     </div>
+                    <div class="grid grid-3 gap-3 mb-2">
+                        <div class="form-group mb-0">
+                            <label for="round_trip_vehicle_rent" class="form-label" style="font-size: 0.8rem;">Vehicle Rent (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_vehicle_rent" id="round_trip_vehicle_rent" class="form-control form-control-sm rt-manual-charge" placeholder="e.g. 1500" value="{{ old('round_trip_vehicle_rent') }}">
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="round_trip_per_km" class="form-label" style="font-size: 0.8rem;">Per KM (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_per_km" id="round_trip_per_km" class="form-control form-control-sm rt-manual-charge" placeholder="e.g. 12" value="{{ old('round_trip_per_km') }}">
+                        </div>
+                        <div class="form-group mb-0" id="estimatedKmGroup">
+                            <label for="estimated_km" class="form-label" style="font-size: 0.8rem;">Total Distance (KM)</label>
+                            <input type="number" min="0" step="0.1" name="estimated_km" id="estimated_km" class="form-control form-control-sm rt-manual-charge" placeholder="Optional KM" value="{{ old('estimated_km') }}">
+                        </div>
+                    </div>
+                    <div class="grid grid-3 gap-3">
+                        <div class="form-group mb-0">
+                            <label for="round_trip_toll" class="form-label" style="font-size: 0.8rem;">Toll (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_toll" id="round_trip_toll" class="form-control form-control-sm rt-manual-charge" placeholder="e.g. 350" value="{{ old('round_trip_toll') }}">
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="round_trip_parking" class="form-label" style="font-size: 0.8rem;">Parking (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_parking" id="round_trip_parking" class="form-control form-control-sm rt-manual-charge" placeholder="e.g. 100" value="{{ old('round_trip_parking') }}">
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="round_trip_other" class="form-label" style="font-size: 0.8rem;">Other (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_other" id="round_trip_other" class="form-control form-control-sm rt-manual-charge" placeholder="e.g. 200" value="{{ old('round_trip_other') }}">
+                        </div>
+                    </div>
+                    <div id="rtBreakdownSummary" style="font-size: 0.775rem; color: #1E40AF; margin-top: 0.65rem; font-weight: 600; display: none;"></div>
                 </div>
 
                 <div class="grid grid-3 gap-3 mb-3">
@@ -1543,7 +1577,7 @@
     const destination = document.querySelector('#destination');
     const vehicleCategory = document.querySelector('#vehicle_category');
     const estimatedKm = document.querySelector('#estimated_km');
-    const estimatedKmGroup = document.querySelector('#estimatedKmGroup');
+    const estimatedKmGroup = document.querySelector('#roundTripManualChargesBox');
     const totalAmount = document.querySelector('#total_amount');
     const fareDetails = document.querySelector('#fareDetails');
 
@@ -1679,7 +1713,7 @@
 
         if (cat === 'round_trip') {
             if (estimatedKmGroup) estimatedKmGroup.style.display = 'block';
-            if (estimatedKm) estimatedKm.required = true;
+            if (estimatedKm) estimatedKm.required = false;
         } else {
             if (estimatedKmGroup) estimatedKmGroup.style.display = 'none';
             if (estimatedKm) estimatedKm.required = false;
@@ -1793,9 +1827,62 @@
             return;
         }
 
-        const globalRate = category.startsWith('local_') || category === 'round_trip';
-        estimatedKmGroup.style.display = category === 'round_trip' ? 'block' : 'none';
-        estimatedKm.required = category === 'round_trip';
+        if (category === 'round_trip') {
+            if (estimatedKmGroup) estimatedKmGroup.style.display = 'block';
+            if (estimatedKm) estimatedKm.required = false;
+
+            const rentEl = document.getElementById('round_trip_vehicle_rent');
+            const perKmEl = document.getElementById('round_trip_per_km');
+            const tollEl = document.getElementById('round_trip_toll');
+            const parkingEl = document.getElementById('round_trip_parking');
+            const otherEl = document.getElementById('round_trip_other');
+            const summaryEl = document.getElementById('rtBreakdownSummary');
+
+            // Ensure total amount field can always be entered manually for round trip
+            totalAmount.removeAttribute('readonly');
+            totalAmount.style.background = '#fff';
+
+            const hasAnyManual = [rentEl, perKmEl, estimatedKm, tollEl, parkingEl, otherEl]
+                .some(el => el && el.value.trim() !== '');
+
+            if (hasAnyManual) {
+                const rent = parseFloat(rentEl?.value || '0') || 0;
+                const perKm = parseFloat(perKmEl?.value || '0') || 0;
+                const kmVal = parseFloat(estimatedKm?.value || '0') || 0;
+                const toll = parseFloat(tollEl?.value || '0') || 0;
+                const parking = parseFloat(parkingEl?.value || '0') || 0;
+                const other = parseFloat(otherEl?.value || '0') || 0;
+
+                const distCharge = (perKm > 0 && kmVal > 0) ? (perKm * kmVal) : 0;
+                const manualSum = rent + distCharge + toll + parking + other;
+                totalAmount.value = manualSum.toFixed(2);
+
+                const parts = [];
+                if (rent > 0) parts.push(`Rent ₹${rent.toFixed(2)}`);
+                if (perKm > 0) parts.push(kmVal > 0 ? `${kmVal} KM × ₹${perKm} = ₹${distCharge.toFixed(2)}` : `Per KM ₹${perKm.toFixed(2)}`);
+                if (toll > 0) parts.push(`Toll ₹${toll.toFixed(2)}`);
+                if (parking > 0) parts.push(`Parking ₹${parking.toFixed(2)}`);
+                if (other > 0) parts.push(`Other ₹${other.toFixed(2)}`);
+
+                if (summaryEl) {
+                    summaryEl.textContent = parts.length ? ('Calculated Total: ' + parts.join(' + ') + ` = ₹${manualSum.toFixed(2)}`) : '';
+                    summaryEl.style.display = parts.length ? 'block' : 'none';
+                }
+                fareDetails.textContent = 'Manual Round Trip fare details active.';
+            } else {
+                if (summaryEl) summaryEl.style.display = 'none';
+                fareDetails.innerHTML = '<strong style="color:#2563EB;">Round Trip:</strong> Enter Vehicle Rent, Per KM, Toll, Parking, Other above or type Total Fare directly (all optional).';
+            }
+            return;
+        }
+
+        const globalRate = category.startsWith('local_');
+        if (estimatedKmGroup) estimatedKmGroup.style.display = 'none';
+        if (estimatedKm) estimatedKm.required = false;
+        if (!document.getElementById('customFareToggle')?.checked) {
+            totalAmount.setAttribute('readonly', 'readonly');
+            totalAmount.style.background = '';
+        }
         if (category.startsWith('local_') && pickup.value) destination.value = pickup.value;
         const key = [category, globalRate ? '' : pickup.value, globalRate ? '' : destination.value, vehicleCategory.value].join('|');
         const quote = rateOptions[key];
@@ -2384,6 +2471,7 @@
     toggleCategoryFields();
 
     [rateCategory, pickup, destination, vehicleCategory, estimatedKm].forEach((input) => input.addEventListener('change', updateFare));
+    document.querySelectorAll('.rt-manual-charge').forEach((input) => input.addEventListener('input', updateFare));
     syncVehicleCategoriesForTripType(@json(old('vehicle_category', '')));
     updateFare();
 
@@ -2490,11 +2578,6 @@
                 document.getElementById('adminRouteDurationText').value = data.total_duration_text;
                 document.getElementById('adminRouteDurationMinutes').value = data.total_duration_minutes;
                 document.getElementById('adminRouteGeometry').value = data.route_geometry || '';
-
-                if (isRoundTrip && estimatedKm) {
-                    estimatedKm.value = data.total_distance_km;
-                    updateFare();
-                }
 
                 // Render legs
                 const legsEl = document.getElementById('adminRouteLegsList');

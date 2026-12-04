@@ -730,9 +730,15 @@ Regarding your booking *{{ $booking->booking_id }}* from {{ $booking->pickup_loc
             </div>
 
             @if($booking->pricing_details)
-                <div style="border: 1px solid var(--slate-200); padding: 0.85rem; margin-bottom: 1.25rem; font-size: 0.825rem;">
+                <div style="border: 1px solid var(--slate-200); padding: 0.85rem; margin-bottom: 1.25rem; font-size: 0.825rem; border-radius: 6px; background: #F8FAFC;">
                     <strong>Configured fare details</strong>
-                    <div style="color: var(--slate-600); margin-top: 0.35rem;">
+                    <div style="color: var(--slate-600); margin-top: 0.35rem; line-height: 1.6;">
+                        @if(isset($booking->pricing_details['vehicle_rent']) && $booking->pricing_details['vehicle_rent'] !== null)Vehicle Rent: <strong>₹{{ number_format($booking->pricing_details['vehicle_rent'], 2) }}</strong> · @endif
+                        @if(isset($booking->pricing_details['per_km_rate']) && $booking->pricing_details['per_km_rate'] !== null)Per KM: <strong>₹{{ number_format($booking->pricing_details['per_km_rate'], 2) }}</strong> · @endif
+                        @if(isset($booking->pricing_details['distance_km']) && $booking->pricing_details['distance_km'] !== null)Distance: <strong>{{ $booking->pricing_details['distance_km'] }} KM</strong> · @endif
+                        @if(isset($booking->pricing_details['toll_charge']) && $booking->pricing_details['toll_charge'] !== null)Toll: <strong>₹{{ number_format($booking->pricing_details['toll_charge'], 2) }}</strong> · @endif
+                        @if(isset($booking->pricing_details['parking_charge']) && $booking->pricing_details['parking_charge'] !== null)Parking: <strong>₹{{ number_format($booking->pricing_details['parking_charge'], 2) }}</strong> · @endif
+                        @if(isset($booking->pricing_details['other_charge']) && $booking->pricing_details['other_charge'] !== null)Other: <strong>₹{{ number_format($booking->pricing_details['other_charge'], 2) }}</strong> · @endif
                         @if($booking->pricing_details['included_km'] ?? null){{ $booking->pricing_details['included_km'] }} KM included · @endif
                         @if($booking->pricing_details['included_hours'] ?? null){{ $booking->pricing_details['included_hours'] }} hours included · @endif
                         @if($booking->pricing_details['extra_km_rate'] ?? null)Extra KM ₹{{ number_format($booking->pricing_details['extra_km_rate'], 2) }} · @endif

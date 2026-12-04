@@ -476,6 +476,48 @@
                     </div>
                 </div>
 
+                @php
+                    $rtDetails = is_array($booking->pricing_details) ? $booking->pricing_details : [];
+                    $isEditRoundTrip = str_contains(strtolower(old('trip_type', $booking->trip_type ?? '')), 'round');
+                @endphp
+                <div id="roundTripManualChargesBox" style="display: {{ $isEditRoundTrip ? 'block' : 'none' }}; background: #F8FAFC; border: 1.5px solid #CBD5E1; border-radius: 8px; padding: 1rem; margin-bottom: 1rem;">
+                    <div class="d-flex justify-between align-center flex-wrap gap-2 mb-2">
+                        <div style="font-size: 0.85rem; font-weight: 800; color: var(--dark-900); display: flex; align-items: center; gap: 6px;">
+                            <x-icon name="repeat" :size="15" /> Round Trip Fare Details (Manual &amp; Optional)
+                        </div>
+                        <span style="font-size: 0.725rem; color: var(--slate-500); font-weight: 600;">Saari fields optional hain — blank chhod sakte hain</span>
+                    </div>
+                    <div class="grid grid-3 gap-3 mb-2">
+                        <div class="form-group mb-0">
+                            <label for="round_trip_vehicle_rent" class="form-label" style="font-size: 0.8rem;">Vehicle Rent (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_vehicle_rent" id="round_trip_vehicle_rent" class="form-control form-control-sm rt-edit-charge" placeholder="e.g. 1500" value="{{ old('round_trip_vehicle_rent', $rtDetails['vehicle_rent'] ?? '') }}">
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="round_trip_per_km" class="form-label" style="font-size: 0.8rem;">Per KM (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_per_km" id="round_trip_per_km" class="form-control form-control-sm rt-edit-charge" placeholder="e.g. 12" value="{{ old('round_trip_per_km', $rtDetails['per_km_rate'] ?? '') }}">
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="estimated_km" class="form-label" style="font-size: 0.8rem;">Total Distance (KM)</label>
+                            <input type="number" min="0" step="0.1" name="estimated_km" id="estimated_km" class="form-control form-control-sm rt-edit-charge" placeholder="Optional KM" value="{{ old('estimated_km', $rtDetails['distance_km'] ?? '') }}">
+                        </div>
+                    </div>
+                    <div class="grid grid-3 gap-3">
+                        <div class="form-group mb-0">
+                            <label for="round_trip_toll" class="form-label" style="font-size: 0.8rem;">Toll (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_toll" id="round_trip_toll" class="form-control form-control-sm rt-edit-charge" placeholder="e.g. 350" value="{{ old('round_trip_toll', $rtDetails['toll_charge'] ?? '') }}">
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="round_trip_parking" class="form-label" style="font-size: 0.8rem;">Parking (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_parking" id="round_trip_parking" class="form-control form-control-sm rt-edit-charge" placeholder="e.g. 100" value="{{ old('round_trip_parking', $rtDetails['parking_charge'] ?? '') }}">
+                        </div>
+                        <div class="form-group mb-0">
+                            <label for="round_trip_other" class="form-label" style="font-size: 0.8rem;">Other (₹)</label>
+                            <input type="number" min="0" step="0.01" name="round_trip_other" id="round_trip_other" class="form-control form-control-sm rt-edit-charge" placeholder="e.g. 200" value="{{ old('round_trip_other', $rtDetails['other_charge'] ?? '') }}">
+                        </div>
+                    </div>
+                    <div id="rtEditBreakdownSummary" style="font-size: 0.775rem; color: #1E40AF; margin-top: 0.65rem; font-weight: 600; display: none;"></div>
+                </div>
+
                 <div class="grid grid-3 gap-3 mb-3">
                     <div class="form-group">
                         <label for="travel_date" class="form-label">Travel Date *</label>
@@ -1176,7 +1218,55 @@
 
     function onAdminEditTripTypeChange() {
         syncEditVehicleCategoriesForTripType();
+        const ttSelect = document.getElementById('trip_type');
+        const rtBox = document.getElementById('roundTripManualChargesBox');
+        if (ttSelect && rtBox) {
+            rtBox.style.display = (ttSelect.value === 'Round-Trip') ? 'block' : 'none';
+        }
     }
+
+    function recalcEditRoundTripCharges() {
+        const rentEl = document.getElementById('round_trip_vehicle_rent');
+        const perKmEl = document.getElementById('round_trip_per_km');
+        const kmEl = document.getElementById('estimated_km');
+        const tollEl = document.getElementById('round_trip_toll');
+        const parkingEl = document.getElementById('round_trip_parking');
+        const otherEl = document.getElementById('round_trip_other');
+        const totalEl = document.getElementById('total_amount');
+        const summaryEl = document.getElementById('rtEditBreakdownSummary');
+
+        const hasAny = [rentEl, perKmEl, kmEl, tollEl, parkingEl, otherEl].some(el => el && el.value.trim() !== '');
+        if (!hasAny) {
+            if (summaryEl) summaryEl.style.display = 'none';
+            return;
+        }
+
+        const rent = parseFloat(rentEl?.value || '0') || 0;
+        const perKm = parseFloat(perKmEl?.value || '0') || 0;
+        const kmVal = parseFloat(kmEl?.value || '0') || 0;
+        const toll = parseFloat(tollEl?.value || '0') || 0;
+        const parking = parseFloat(parkingEl?.value || '0') || 0;
+        const other = parseFloat(otherEl?.value || '0') || 0;
+
+        const distCharge = (perKm > 0 && kmVal > 0) ? (perKm * kmVal) : 0;
+        const manualSum = rent + distCharge + toll + parking + other;
+        if (totalEl) {
+            totalEl.value = manualSum.toFixed(2);
+        }
+
+        const parts = [];
+        if (rent > 0) parts.push(`Rent ₹${rent.toFixed(2)}`);
+        if (perKm > 0) parts.push(kmVal > 0 ? `${kmVal} KM × ₹${perKm} = ₹${distCharge.toFixed(2)}` : `Per KM ₹${perKm.toFixed(2)}`);
+        if (toll > 0) parts.push(`Toll ₹${toll.toFixed(2)}`);
+        if (parking > 0) parts.push(`Parking ₹${parking.toFixed(2)}`);
+        if (other > 0) parts.push(`Other ₹${other.toFixed(2)}`);
+        if (summaryEl) {
+            summaryEl.textContent = parts.length ? ('Calculated Total: ' + parts.join(' + ') + ` = ₹${manualSum.toFixed(2)}`) : '';
+            summaryEl.style.display = parts.length ? 'block' : 'none';
+        }
+    }
+
+    document.querySelectorAll('.rt-edit-charge').forEach(el => el.addEventListener('input', recalcEditRoundTripCharges));
 
     function onAdminEditCategoryChange() {
         const catSelect = document.getElementById('vehicle_category');

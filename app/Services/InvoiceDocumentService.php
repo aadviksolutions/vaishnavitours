@@ -165,6 +165,7 @@ class InvoiceDocumentService
                 $booking->via_location ? 'Via Location: '.$booking->via_location : null,
                 $booking->corporate_company_name ? 'Corporate Billing Account: '.$booking->corporate_company_name : null,
                 $booking->travel_partner_name ? 'Travel Partner Referral: '.$booking->travel_partner_name.($booking->travel_partner_phone ? ' (Ph: '.$booking->travel_partner_phone.')' : '') : null,
+                $this->roundTripBreakdownNote($booking),
                 $booking->notes,
             ], static fn (?string $value): bool => filled($value)),
             'terms' => $this->setting($settings, 'booking_terms', '1. Toll tax, state border tax, and parking charges are extra where applicable unless specifically included. 2. Night driving charges applicable between 10:00 PM and 06:00 AM. 3. System generated tax invoice with standard 5% GST under GTA / passenger transport service.'),
@@ -183,6 +184,32 @@ class InvoiceDocumentService
         }
 
         return $words.' Only';
+    }
+
+    private function roundTripBreakdownNote(Booking $booking): ?string
+    {
+        $details = is_array($booking->pricing_details) ? $booking->pricing_details : [];
+        $parts = [];
+        if (isset($details['vehicle_rent']) && $details['vehicle_rent'] !== null && $details['vehicle_rent'] !== '') {
+            $parts[] = 'Vehicle Rent: Rs. '.number_format((float) $details['vehicle_rent'], 2);
+        }
+        if (isset($details['per_km_rate']) && $details['per_km_rate'] !== null && $details['per_km_rate'] !== '') {
+            $parts[] = 'Per KM: Rs. '.number_format((float) $details['per_km_rate'], 2).'/KM';
+        }
+        if (isset($details['distance_km']) && $details['distance_km'] !== null && $details['distance_km'] !== '') {
+            $parts[] = 'Distance: '.$details['distance_km'].' KM';
+        }
+        if (isset($details['toll_charge']) && $details['toll_charge'] !== null && $details['toll_charge'] !== '') {
+            $parts[] = 'Toll: Rs. '.number_format((float) $details['toll_charge'], 2);
+        }
+        if (isset($details['parking_charge']) && $details['parking_charge'] !== null && $details['parking_charge'] !== '') {
+            $parts[] = 'Parking: Rs. '.number_format((float) $details['parking_charge'], 2);
+        }
+        if (isset($details['other_charge']) && $details['other_charge'] !== null && $details['other_charge'] !== '') {
+            $parts[] = 'Other: Rs. '.number_format((float) $details['other_charge'], 2);
+        }
+
+        return ! empty($parts) ? 'Round-Trip Charges Breakdown: '.implode(' | ', $parts) : null;
     }
 
     private function settings(): Collection

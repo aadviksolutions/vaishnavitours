@@ -180,7 +180,12 @@ class AdminBookingController extends Controller
             'vehicle_model' => 'nullable|string|max:80',
             'vehicle_category_id' => 'nullable|exists:vehicle_categories,id',
             'vehicle_model_id' => 'nullable|exists:vehicle_models,id',
-            'estimated_km' => 'nullable|required_if:rate_category,round_trip|numeric|min:0.01',
+            'estimated_km' => 'nullable|numeric|min:0',
+            'round_trip_vehicle_rent' => 'nullable|numeric|min:0',
+            'round_trip_per_km' => 'nullable|numeric|min:0',
+            'round_trip_toll' => 'nullable|numeric|min:0',
+            'round_trip_parking' => 'nullable|numeric|min:0',
+            'round_trip_other' => 'nullable|numeric|min:0',
             'travel_date' => 'required|date',
             'travel_time' => 'required',
             'return_date' => 'nullable|date',
@@ -264,6 +269,29 @@ class AdminBookingController extends Controller
 
         $data['is_admin_booking'] = true;
         $data['is_custom_fare'] = $request->boolean('is_custom_fare');
+
+        $manualRoundTrip = [];
+        if ($request->filled('round_trip_vehicle_rent')) {
+            $manualRoundTrip['vehicle_rent'] = (float) $request->input('round_trip_vehicle_rent');
+        }
+        if ($request->filled('round_trip_per_km')) {
+            $manualRoundTrip['per_km_rate'] = (float) $request->input('round_trip_per_km');
+        }
+        if ($request->filled('estimated_km')) {
+            $manualRoundTrip['distance_km'] = (float) $request->input('estimated_km');
+        }
+        if ($request->filled('round_trip_toll')) {
+            $manualRoundTrip['toll_charge'] = (float) $request->input('round_trip_toll');
+        }
+        if ($request->filled('round_trip_parking')) {
+            $manualRoundTrip['parking_charge'] = (float) $request->input('round_trip_parking');
+        }
+        if ($request->filled('round_trip_other')) {
+            $manualRoundTrip['other_charge'] = (float) $request->input('round_trip_other');
+        }
+        if (! empty($manualRoundTrip)) {
+            $data['manual_round_trip_charges'] = $manualRoundTrip;
+        }
         $data['corporate_company_name'] = $request->input('company_name') ?: $request->input('corporate_company_name');
         $data['corporate_contact_person'] = $request->input('corporate_contact_person');
         $data['corporate_gstin'] = $request->input('corporate_gstin');
@@ -536,6 +564,12 @@ class AdminBookingController extends Controller
             'vehicle_model' => 'nullable|string|max:80',
             'vehicle_category_id' => 'nullable|exists:vehicle_categories,id',
             'vehicle_model_id' => 'nullable|exists:vehicle_models,id',
+            'estimated_km' => 'nullable|numeric|min:0',
+            'round_trip_vehicle_rent' => 'nullable|numeric|min:0',
+            'round_trip_per_km' => 'nullable|numeric|min:0',
+            'round_trip_toll' => 'nullable|numeric|min:0',
+            'round_trip_parking' => 'nullable|numeric|min:0',
+            'round_trip_other' => 'nullable|numeric|min:0',
             'travel_date' => 'required|date',
             'travel_time' => 'required',
             'return_date' => 'nullable|date',
@@ -609,6 +643,15 @@ class AdminBookingController extends Controller
         }
         if ($modelName) {
             $pricingDetails['vehicle_model'] = $modelName;
+        }
+        if ($data['trip_type'] === 'Round-Trip') {
+            $pricingDetails['vehicle_rent'] = $request->filled('round_trip_vehicle_rent') ? (float) $request->input('round_trip_vehicle_rent') : null;
+            $pricingDetails['per_km_rate'] = $request->filled('round_trip_per_km') ? (float) $request->input('round_trip_per_km') : null;
+            $pricingDetails['distance_km'] = $request->filled('estimated_km') ? (float) $request->input('estimated_km') : null;
+            $pricingDetails['toll_charge'] = $request->filled('round_trip_toll') ? (float) $request->input('round_trip_toll') : null;
+            $pricingDetails['parking_charge'] = $request->filled('round_trip_parking') ? (float) $request->input('round_trip_parking') : null;
+            $pricingDetails['other_charge'] = $request->filled('round_trip_other') ? (float) $request->input('round_trip_other') : null;
+            $pricingDetails['total_amount'] = $totalAmount;
         }
 
         $updateFields = [
