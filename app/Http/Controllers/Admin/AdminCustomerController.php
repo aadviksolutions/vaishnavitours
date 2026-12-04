@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\User;
+use App\Support\PhoneHelper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -81,15 +82,15 @@ class AdminCustomerController extends Controller
 
         if ($customerType === 'corporate') {
             $finalName = trim($request->input('company_name') ?: $request->input('corporate_contact_person') ?: 'Corporate Client');
-            $finalPhone = substr(preg_replace('/\D/', '', (string) ($request->input('corporate_phone') ?: $request->input('phone'))), -10);
+            $finalPhone = PhoneHelper::normalize((string) ($request->input('corporate_phone') ?: $request->input('phone'))) ?? '';
             $finalEmail = trim((string) ($request->input('corporate_email') ?: $request->input('email')));
         } elseif ($customerType === 'travel_partner') {
             $finalName = trim($request->input('partner_name') ?: $request->input('partner_contact_person') ?: 'Travel Partner');
-            $finalPhone = substr(preg_replace('/\D/', '', (string) ($request->input('partner_phone') ?: $request->input('phone'))), -10);
+            $finalPhone = PhoneHelper::normalize((string) ($request->input('partner_phone') ?: $request->input('phone'))) ?? '';
             $finalEmail = trim((string) ($request->input('partner_email') ?: $request->input('email')));
         } else {
             $finalName = trim((string) $request->input('name'));
-            $finalPhone = substr(preg_replace('/\D/', '', (string) $request->input('phone')), -10);
+            $finalPhone = PhoneHelper::normalize((string) $request->input('phone')) ?? '';
             $finalEmail = trim((string) $request->input('email'));
         }
 
@@ -99,12 +100,12 @@ class AdminCustomerController extends Controller
             return back()->withInput()->with('error', $msg);
         }
 
-        if (empty($finalPhone) || strlen($finalPhone) < 10) {
-            return back()->withInput()->with('error', 'A valid 10-digit mobile number is required.');
+        if (! PhoneHelper::isValid($finalPhone)) {
+            return back()->withInput()->with('error', 'A valid mobile number is required (10 digits for India or valid number with country code).');
         }
 
         if (empty($finalEmail)) {
-            $finalEmail = "{$finalPhone}@vaishnavitours.in";
+            $finalEmail = preg_replace('/\D/', '', $finalPhone).'@vaishnavitours.in';
         }
 
         $effectiveGstin = $customerType === 'corporate' ? trim((string) $request->input('corporate_gstin')) : trim((string) $request->input('partner_gstin'));
@@ -215,16 +216,15 @@ class AdminCustomerController extends Controller
             }
 
             $name = $data['name'] ?? $data['customer_name'] ?? $data['passenger_name'] ?? null;
-            $phone = preg_replace('/\D/', '', (string) ($data['mobile'] ?? $data['phone'] ?? $data['contact'] ?? ''));
-            $phone = substr($phone, -10);
+            $phone = PhoneHelper::normalize((string) ($data['mobile'] ?? $data['phone'] ?? $data['contact'] ?? '')) ?? '';
 
-            if (empty($name) || strlen($phone) < 10) {
+            if (empty($name) || ! PhoneHelper::isValid($phone)) {
                 $skipped++;
 
                 continue;
             }
 
-            $email = $data['email'] ?? "{$phone}@vaishnavitours.in";
+            $email = $data['email'] ?? (preg_replace('/\D/', '', $phone).'@vaishnavitours.in');
             $custType = $data['customer_type'] ?? $data['type'] ?? ($defaultType !== 'auto' ? $defaultType : 'individual');
             if (! in_array($custType, ['individual', 'corporate', 'travel_partner'])) {
                 $custType = 'individual';
@@ -344,15 +344,15 @@ class AdminCustomerController extends Controller
 
         if ($customerType === 'corporate') {
             $finalName = trim($request->input('company_name') ?: $request->input('corporate_contact_person') ?: $user->name);
-            $finalPhone = substr(preg_replace('/\D/', '', (string) ($request->input('corporate_phone') ?: $request->input('phone') ?: $user->phone)), -10);
+            $finalPhone = PhoneHelper::normalize((string) ($request->input('corporate_phone') ?: $request->input('phone') ?: $user->phone)) ?? '';
             $finalEmail = trim((string) ($request->input('corporate_email') ?: $request->input('email') ?: $user->email));
         } elseif ($customerType === 'travel_partner') {
             $finalName = trim($request->input('partner_name') ?: $request->input('partner_contact_person') ?: $user->name);
-            $finalPhone = substr(preg_replace('/\D/', '', (string) ($request->input('partner_phone') ?: $request->input('phone') ?: $user->phone)), -10);
+            $finalPhone = PhoneHelper::normalize((string) ($request->input('partner_phone') ?: $request->input('phone') ?: $user->phone)) ?? '';
             $finalEmail = trim((string) ($request->input('partner_email') ?: $request->input('email') ?: $user->email));
         } else {
             $finalName = trim((string) $request->input('name', $user->name));
-            $finalPhone = substr(preg_replace('/\D/', '', (string) $request->input('phone', $user->phone)), -10);
+            $finalPhone = PhoneHelper::normalize((string) $request->input('phone', $user->phone)) ?? '';
             $finalEmail = trim((string) $request->input('email', $user->email));
         }
 
@@ -362,12 +362,12 @@ class AdminCustomerController extends Controller
             return back()->withInput()->with('error', $msg);
         }
 
-        if (empty($finalPhone) || strlen($finalPhone) < 10) {
-            return back()->withInput()->with('error', 'A valid 10-digit mobile number is required.');
+        if (! PhoneHelper::isValid($finalPhone)) {
+            return back()->withInput()->with('error', 'A valid mobile number is required (10 digits for India or valid number with country code).');
         }
 
         if (empty($finalEmail)) {
-            $finalEmail = "{$finalPhone}@vaishnavitours.in";
+            $finalEmail = preg_replace('/\D/', '', $finalPhone).'@vaishnavitours.in';
         }
 
         // Validate unique phone / email across other users

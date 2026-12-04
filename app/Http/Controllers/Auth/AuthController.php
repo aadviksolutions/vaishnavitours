@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\User;
+use App\Support\PhoneHelper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -31,8 +32,11 @@ class AuthController extends Controller
 
         // Support login by email OR phone
         $loginField = filter_var($credentials['email'], FILTER_VALIDATE_EMAIL) ? 'email' : 'phone';
+        $loginIdentifier = $loginField === 'phone'
+            ? (PhoneHelper::normalize((string) $credentials['email']) ?: $credentials['email'])
+            : $credentials['email'];
         $attempt = [
-            $loginField => $credentials['email'],
+            $loginField => $loginIdentifier,
             'password' => $credentials['password'],
         ];
 
@@ -65,25 +69,21 @@ class AuthController extends Controller
     public function register(Request $request)
     {
         if ($request->filled('phone')) {
-            $rawPhone = (string) $request->input('phone');
-            $cleanPhone = preg_replace('/[^0-9]/', '', $rawPhone);
-            if (strlen($cleanPhone) === 12 && str_starts_with($cleanPhone, '91')) {
-                $cleanPhone = substr($cleanPhone, 2);
-            } elseif (strlen($cleanPhone) === 11 && str_starts_with($cleanPhone, '0')) {
-                $cleanPhone = substr($cleanPhone, 1);
+            $normalized = PhoneHelper::normalize((string) $request->input('phone'));
+            if ($normalized !== null) {
+                $request->merge(['phone' => $normalized]);
             }
-            $request->merge(['phone' => $cleanPhone]);
         }
 
         $data = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
-            'phone' => ['required', 'string', 'regex:/^[0-9]{10}$/', 'unique:users'],
+            'phone' => ['required', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX, 'unique:users'],
             'password' => 'required|string|min:6|confirmed',
             'city' => 'nullable|string|max:100',
             'address' => 'nullable|string|max:500',
         ], [
-            'phone.regex' => 'Please enter a valid 10-digit mobile number containing only numbers.',
+            'phone.regex' => 'Please enter a valid mobile number (10 digits for India or valid number with country code).',
         ]);
 
         $user = User::create([

@@ -105,6 +105,7 @@ class WhatsappService
      */
     public function normalizeChatId(string $phone): string
     {
+        $hasPlus = str_starts_with(trim($phone), '+');
         $clean = preg_replace('/[^0-9]/', '', $phone);
 
         // Strip leading 0
@@ -112,8 +113,8 @@ class WhatsappService
             $clean = substr($clean, 1);
         }
 
-        // Add country code if missing (assume India)
-        if (strlen($clean) === 10) {
+        // Add country code if missing (assume India) when not already prefixed with '+'
+        if (! $hasPlus && strlen($clean) === 10) {
             $clean = '91'.$clean;
         }
 

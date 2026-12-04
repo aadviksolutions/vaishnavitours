@@ -23,6 +23,7 @@ use App\Services\BookingService;
 use App\Services\GoogleMapsRoutingService;
 use App\Services\PaymentService;
 use App\Services\RateQuoteService;
+use App\Support\PhoneHelper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
@@ -232,7 +233,7 @@ class AdminBookingController extends Controller
             $rules['partner_passenger_name'] = 'nullable|string|max:255';
         } elseif ($customerMode === 'new') {
             $rules['new_customer_name'] = 'required|string|max:255';
-            $rules['new_customer_phone'] = 'required|string|max:20';
+            $rules['new_customer_phone'] = 'required|string|max:30';
             $rules['new_customer_email'] = 'nullable|email|max:255';
             $rules['new_customer_city'] = 'nullable|string|max:100';
             $rules['new_customer_address'] = 'nullable|string|max:255';
@@ -307,11 +308,11 @@ class AdminBookingController extends Controller
             }
         } elseif ($customerMode === 'new') {
             $rawPhone = trim($request->input('new_customer_phone'));
-            $cleanPhone = preg_replace('/[^0-9]/', '', $rawPhone);
-            $phone = ! empty($cleanPhone) ? $cleanPhone : $rawPhone;
+            $phone = PhoneHelper::normalize($rawPhone) ?? $rawPhone;
             $email = trim($request->input('new_customer_email') ?? '');
             if (! $email) {
-                $email = $phone ? $phone.'@vaishnavitours.in' : 'guest_'.uniqid().'@vaishnavitours.in';
+                $phoneEmailHandle = $phone ? preg_replace('/\D/', '', $phone) : '';
+                $email = $phoneEmailHandle ? $phoneEmailHandle.'@vaishnavitours.in' : 'guest_'.uniqid().'@vaishnavitours.in';
             }
 
             // Check if user already exists with this phone or email

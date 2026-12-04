@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleCategory;
 use App\Models\VehicleModel;
+use App\Support\PhoneHelper;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -69,7 +70,7 @@ class BookingService
         return DB::transaction(function () use ($data, $user) {
             // If customer is not logged in, find existing by phone or email, or create new without duplicate collisions
             if (! $user) {
-                $phone = trim($data['mobile'] ?? $data['phone'] ?? '');
+                $phone = PhoneHelper::normalize($data['mobile'] ?? $data['phone'] ?? '') ?: '';
                 $email = trim($data['email'] ?? '');
 
                 $existingUser = null;
@@ -83,10 +84,11 @@ class BookingService
                 if ($existingUser) {
                     $user = $existingUser;
                 } else {
+                    $phoneEmailHandle = $phone ? preg_replace('/\D/', '', $phone) : '';
                     $user = User::create([
                         'name' => $data['customer_name'] ?? 'Traveler',
                         'phone' => $phone ?: null,
-                        'email' => $email ?: ($phone ? $phone.'@vaishnavitours.in' : 'guest_'.uniqid().'@vaishnavitours.in'),
+                        'email' => $email ?: ($phoneEmailHandle ? $phoneEmailHandle.'@vaishnavitours.in' : 'guest_'.uniqid().'@vaishnavitours.in'),
                         'password' => bcrypt('Password@123'),
                         'role' => 'customer',
                         'is_active' => true,

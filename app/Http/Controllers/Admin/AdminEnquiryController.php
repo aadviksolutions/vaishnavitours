@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Enquiry;
 use App\Models\User;
 use App\Services\WhatsappService;
+use App\Support\PhoneHelper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -56,19 +57,15 @@ class AdminEnquiryController extends Controller
     public function storeManual(Request $request)
     {
         if ($request->filled('phone')) {
-            $raw = (string) $request->input('phone');
-            $clean = preg_replace('/[^0-9]/', '', $raw);
-            if (strlen($clean) === 12 && str_starts_with($clean, '91')) {
-                $clean = substr($clean, 2);
-            } elseif (strlen($clean) === 11 && str_starts_with($clean, '0')) {
-                $clean = substr($clean, 1);
+            $normalized = PhoneHelper::normalize((string) $request->input('phone'));
+            if ($normalized !== null) {
+                $request->merge(['phone' => $normalized]);
             }
-            $request->merge(['phone' => $clean]);
         }
 
         $data = $request->validate([
             'name' => 'required|string|max:255',
-            'phone' => ['required', 'string', 'regex:/^[0-9]{10}$/'],
+            'phone' => ['required', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX],
             'email' => 'nullable|email|max:255',
             'source' => 'required|in:manual,corporate,third_party',
             'booking_type' => 'required|string|max:50',

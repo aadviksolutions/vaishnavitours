@@ -1056,7 +1056,8 @@
         err.style.display = 'none';
 
         const name = document.getElementById('qd_name').value.trim();
-        const mobile = document.getElementById('qd_mobile').value.trim();
+        const mobileEl = document.getElementById('qd_mobile');
+        const mobile = window.vaishnaviGetFullPhone ? window.vaishnaviGetFullPhone(mobileEl) : mobileEl.value.trim();
         const license = document.getElementById('qd_license').value.trim();
         const status = document.getElementById('qd_status').value;
 

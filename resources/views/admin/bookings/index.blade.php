@@ -1115,13 +1115,18 @@ async function submitIndexQuickDriver(e) {
     const errBox = document.getElementById('idxQuickDriverError');
 
     const name = nameInput.value.trim();
-    const mobile = mobileInput.value.trim().replace(/[^0-9]/g, '');
+    const rawLocalDigits = mobileInput.value.trim().replace(/[^0-9]/g, '');
+    const selectedCode = mobileInput.dataset.countryCode || '+91';
+    const mobile = window.vaishnaviGetFullPhone ? window.vaishnaviGetFullPhone(mobileInput) : rawLocalDigits;
     const license = licenseInput.value.trim();
     const notes = notesInput ? notesInput.value.trim() : '';
 
-    if (!name || mobile.length !== 10) {
+    const isValidLen = selectedCode === '+91' ? rawLocalDigits.length === 10 : (rawLocalDigits.length >= 6 && rawLocalDigits.length <= 15);
+    if (!name || !isValidLen) {
         if (errBox) {
-            errBox.textContent = 'Please enter a valid driver name and 10-digit mobile number.';
+            errBox.textContent = selectedCode === '+91'
+                ? 'Please enter a valid driver name and 10-digit mobile number.'
+                : 'Please enter a valid driver name and 6 to 15 digit mobile number.';
             errBox.style.display = 'block';
         }
         return;

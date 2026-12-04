@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Driver;
 use App\Models\Vehicle;
+use App\Support\PhoneHelper;
 use Illuminate\Http\Request;
 
 class AdminDriverController extends Controller
@@ -60,30 +61,22 @@ class AdminDriverController extends Controller
     public function store(Request $request)
     {
         if ($request->filled('mobile')) {
-            $raw = (string) $request->input('mobile');
-            $clean = preg_replace('/[^0-9]/', '', $raw);
-            if (strlen($clean) === 12 && str_starts_with($clean, '91')) {
-                $clean = substr($clean, 2);
-            } elseif (strlen($clean) === 11 && str_starts_with($clean, '0')) {
-                $clean = substr($clean, 1);
+            $normalized = PhoneHelper::normalize((string) $request->input('mobile'));
+            if ($normalized !== null) {
+                $request->merge(['mobile' => $normalized]);
             }
-            $request->merge(['mobile' => $clean]);
         }
         if ($request->filled('alternate_mobile')) {
-            $rawAlt = (string) $request->input('alternate_mobile');
-            $cleanAlt = preg_replace('/[^0-9]/', '', $rawAlt);
-            if (strlen($cleanAlt) === 12 && str_starts_with($cleanAlt, '91')) {
-                $cleanAlt = substr($cleanAlt, 2);
-            } elseif (strlen($cleanAlt) === 11 && str_starts_with($cleanAlt, '0')) {
-                $cleanAlt = substr($cleanAlt, 1);
+            $normalizedAlt = PhoneHelper::normalize((string) $request->input('alternate_mobile'));
+            if ($normalizedAlt !== null) {
+                $request->merge(['alternate_mobile' => $normalizedAlt]);
             }
-            $request->merge(['alternate_mobile' => $cleanAlt]);
         }
 
         $data = $request->validate([
             'name' => 'required|string|max:255',
-            'mobile' => ['required', 'string', 'regex:/^[0-9]{10}$/', 'unique:drivers'],
-            'alternate_mobile' => ['nullable', 'string', 'regex:/^[0-9]{10}$/'],
+            'mobile' => ['required', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX, 'unique:drivers'],
+            'alternate_mobile' => ['nullable', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX],
             'license_number' => 'nullable|string|max:50|unique:drivers,license_number',
             'license_expiry' => 'nullable|date',
             'address' => 'nullable|string',
@@ -93,8 +86,8 @@ class AdminDriverController extends Controller
             'experience_years' => 'nullable|integer|min:0',
             'notes' => 'nullable|string',
         ], [
-            'mobile.regex' => 'Please enter a valid 10-digit mobile number containing only numbers.',
-            'alternate_mobile.regex' => 'Alternate mobile must be a valid 10-digit number containing only numbers.',
+            'mobile.regex' => 'Please enter a valid mobile number (10 digits for India or valid number with country code).',
+            'alternate_mobile.regex' => 'Alternate mobile must be a valid mobile number (10 digits for India or valid number with country code).',
         ]);
 
         if (empty($data['license_number'])) {
@@ -124,30 +117,22 @@ class AdminDriverController extends Controller
     public function update(Request $request, Driver $driver)
     {
         if ($request->filled('mobile')) {
-            $raw = (string) $request->input('mobile');
-            $clean = preg_replace('/[^0-9]/', '', $raw);
-            if (strlen($clean) === 12 && str_starts_with($clean, '91')) {
-                $clean = substr($clean, 2);
-            } elseif (strlen($clean) === 11 && str_starts_with($clean, '0')) {
-                $clean = substr($clean, 1);
+            $normalized = PhoneHelper::normalize((string) $request->input('mobile'));
+            if ($normalized !== null) {
+                $request->merge(['mobile' => $normalized]);
             }
-            $request->merge(['mobile' => $clean]);
         }
         if ($request->filled('alternate_mobile')) {
-            $rawAlt = (string) $request->input('alternate_mobile');
-            $cleanAlt = preg_replace('/[^0-9]/', '', $rawAlt);
-            if (strlen($cleanAlt) === 12 && str_starts_with($cleanAlt, '91')) {
-                $cleanAlt = substr($cleanAlt, 2);
-            } elseif (strlen($cleanAlt) === 11 && str_starts_with($cleanAlt, '0')) {
-                $cleanAlt = substr($cleanAlt, 1);
+            $normalizedAlt = PhoneHelper::normalize((string) $request->input('alternate_mobile'));
+            if ($normalizedAlt !== null) {
+                $request->merge(['alternate_mobile' => $normalizedAlt]);
             }
-            $request->merge(['alternate_mobile' => $cleanAlt]);
         }
 
         $data = $request->validate([
             'name' => 'required|string|max:255',
-            'mobile' => ['required', 'string', 'regex:/^[0-9]{10}$/', 'unique:drivers,mobile,'.$driver->id],
-            'alternate_mobile' => ['nullable', 'string', 'regex:/^[0-9]{10}$/'],
+            'mobile' => ['required', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX, 'unique:drivers,mobile,'.$driver->id],
+            'alternate_mobile' => ['nullable', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX],
             'license_number' => 'nullable|string|max:50|unique:drivers,license_number,'.$driver->id,
             'license_expiry' => 'nullable|date',
             'address' => 'nullable|string',
@@ -157,8 +142,8 @@ class AdminDriverController extends Controller
             'experience_years' => 'nullable|integer|min:0',
             'notes' => 'nullable|string',
         ], [
-            'mobile.regex' => 'Please enter a valid 10-digit mobile number containing only numbers.',
-            'alternate_mobile.regex' => 'Alternate mobile must be a valid 10-digit number containing only numbers.',
+            'mobile.regex' => 'Please enter a valid mobile number (10 digits for India or valid number with country code).',
+            'alternate_mobile.regex' => 'Alternate mobile must be a valid mobile number (10 digits for India or valid number with country code).',
         ]);
 
         if (empty($data['license_number'])) {
@@ -174,23 +159,19 @@ class AdminDriverController extends Controller
     public function storeQuick(Request $request)
     {
         if ($request->filled('mobile')) {
-            $raw = (string) $request->input('mobile');
-            $clean = preg_replace('/[^0-9]/', '', $raw);
-            if (strlen($clean) === 12 && str_starts_with($clean, '91')) {
-                $clean = substr($clean, 2);
-            } elseif (strlen($clean) === 11 && str_starts_with($clean, '0')) {
-                $clean = substr($clean, 1);
+            $normalized = PhoneHelper::normalize((string) $request->input('mobile'));
+            if ($normalized !== null) {
+                $request->merge(['mobile' => $normalized]);
             }
-            $request->merge(['mobile' => $clean]);
         }
 
         $data = $request->validate([
             'name' => 'required|string|max:255',
-            'mobile' => ['required', 'string', 'regex:/^[0-9]{10}$/', 'unique:drivers,mobile'],
+            'mobile' => ['required', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX, 'unique:drivers,mobile'],
             'license_number' => 'nullable|string|max:50|unique:drivers,license_number',
             'status' => 'nullable|string|in:Available,Assigned,On Trip,Inactive',
         ], [
-            'mobile.regex' => 'Please enter a valid 10-digit mobile number.',
+            'mobile.regex' => 'Please enter a valid mobile number (10 digits for India or valid number with country code).',
             'mobile.unique' => 'A driver with this mobile number already exists.',
             'license_number.unique' => 'This license number is already registered to another driver.',
         ]);

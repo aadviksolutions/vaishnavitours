@@ -8,6 +8,7 @@ use App\Models\Setting;
 use App\Models\WhatsappLog;
 use App\Models\WhatsappTemplate;
 use App\Services\WhatsappService;
+use App\Support\PhoneHelper;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -96,8 +97,15 @@ class AdminWhatsappController extends Controller
      */
     public function sendTest(Request $request)
     {
+        if ($request->filled('phone')) {
+            $normalized = PhoneHelper::normalize((string) $request->input('phone'));
+            if ($normalized !== null) {
+                $request->merge(['phone' => $normalized]);
+            }
+        }
+
         $data = $request->validate([
-            'phone' => ['required', 'string', 'regex:/^[0-9]{10}$/'],
+            'phone' => ['required', 'string', 'regex:'.PhoneHelper::VALIDATION_REGEX],
             'message' => 'required|string|max:2000',
         ]);
 
