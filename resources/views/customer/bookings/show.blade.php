@@ -11,10 +11,10 @@
         <div class="d-flex align-center gap-2 mt-1">
             <h1 style="font-size: 1.75rem; font-weight: 800; margin: 0;">Booking #{{ $booking->booking_id }}</h1>
             <span class="badge badge-lg 
-                {{ $booking->booking_status === 'Completed' ? 'badge-success' : '' }}
-                {{ in_array($booking->booking_status, ['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned']) ? 'badge-primary' : '' }}
-                {{ in_array($booking->booking_status, ['Trip Started', 'On The Way']) ? 'badge-warning' : '' }}
-                {{ $booking->booking_status === 'Cancelled' ? 'badge-danger' : '' }}
+                {{ $booking->isCompleted() ? 'badge-success' : '' }}
+                {{ $booking->isUpcoming() ? 'badge-primary' : '' }}
+                {{ $booking->isRunning() ? 'badge-warning' : '' }}
+                {{ $booking->isCancelled() ? 'badge-danger' : '' }}
             ">
                 {{ $booking->booking_status }}
             </span>
@@ -25,9 +25,9 @@
         <a href="{{ route('invoice.show', $booking->id) }}" class="btn btn-outline btn-sm" target="_blank">
             <x-icon name="receipt" :size="13" class="me-1 inline" /> View Tax Invoice
         </a>
-        @if($booking->cancellation_status === 'Requested' && $booking->booking_status !== 'Cancelled')
+        @if($booking->cancellation_status === 'Requested' && ! $booking->isCancelled())
             <span class="badge badge-warning">Cancellation Requested</span>
-        @elseif(!in_array($booking->booking_status, ['Trip Started', 'On The Way', 'Completed', 'Cancelled']))
+        @elseif($booking->isUpcoming())
             <button type="button" class="btn btn-danger btn-sm" onclick="document.getElementById('cancelModal').style.display='flex'">
                 &times; Request Cancellation
             </button>
@@ -63,10 +63,14 @@
     </h3>
 
     @php
-        $milestones = ['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned', 'Trip Started', 'On The Way', 'Completed'];
-        $isCancelled = $booking->booking_status === 'Cancelled';
-        $currentIndex = array_search($booking->booking_status, $milestones);
-        if ($currentIndex === false && !$isCancelled) $currentIndex = 0;
+        $milestones = ['Upcoming', 'Running', 'Completed'];
+        $isCancelled = $booking->isCancelled();
+        $currentIndex = 0;
+        if ($booking->isCompleted()) {
+            $currentIndex = 2;
+        } elseif ($booking->isRunning()) {
+            $currentIndex = 1;
+        }
     @endphp
 
     @if($isCancelled)

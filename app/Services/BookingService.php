@@ -431,34 +431,45 @@ class BookingService
                 'gst_amount' => $totalGst,
                 'is_interstate' => $isInterstate,
                 'total_amount' => $totalAmount,
+                'advance_amount' => $paidAmount > 0 ? $paidAmount : 0.00,
                 'paid_amount' => $paidAmount,
                 'balance_amount' => $balanceAmount,
                 'payment_status' => $paymentStatus,
-                'booking_status' => 'Pending', // Strictly initial status: Pending
+                'booking_status' => Booking::STATUS_UPCOMING,
+                'confirmed_at' => Carbon::now('Asia/Kolkata'),
                 'notes' => $finalNotes,
                 'terms_accepted' => ! empty($data['terms_accepted']),
-                'terms_accepted_at' => ! empty($data['terms_accepted']) ? now() : null,
+                'terms_accepted_at' => ! empty($data['terms_accepted']) ? Carbon::now('Asia/Kolkata') : null,
                 'terms_version' => ! empty($data['terms_accepted']) ? ($data['terms_version'] ?? '1.0') : null,
             ]);
 
-            // Status History log
-            BookingStatusHistory::create([
-                'booking_id' => $booking->id,
-                'changed_by' => $user->id,
-                'old_status' => null,
-                'new_status' => 'Pending',
-                'remarks' => $isCustomLocation
-                    ? 'Custom/Other location requested. Automatically converted to quotation query for dispatch review.'
+            $lifecycleService = app(BookingLifecycleService::class);
+            $source = ! empty($data['is_admin_booking']) ? 'admin' : 'customer';
+            $actorUser = ! empty($data['is_admin_booking']) ? Auth::user() : $user;
+
+            $lifecycleService->recordActivity(
+                $booking,
+                'booking_created',
+                null,
+                Booking::STATUS_UPCOMING,
+                $isCustomLocation
+                    ? 'Custom/Other location requested and saved as quotation query.'
                     : ($isAutoQuery
-                        ? 'Rate not pre-configured for this route. Automatically converted to quotation query for dispatch review.'
-                        : 'Booking request submitted by customer. Awaiting confirmation.'),
-                'comment' => $isCustomLocation
-                    ? 'Custom/Other location requested. Automatically converted to quotation query for dispatch review.'
-                    : ($isAutoQuery
-                        ? 'Rate not pre-configured for this route. Automatically converted to quotation query for dispatch review.'
-                        : 'Booking request submitted by customer. Awaiting confirmation.'),
-                'created_at' => now(),
-            ]);
+                        ? 'Route rate not configured; saved as quotation query.'
+                        : 'Booking created and registered for dispatch.'),
+                $source,
+                $actorUser
+            );
+
+            $lifecycleService->recordActivity(
+                $booking,
+                'booking_confirmed',
+                Booking::STATUS_UPCOMING,
+                Booking::STATUS_UPCOMING,
+                'Booking confirmed with Upcoming status (Scheduled pickup: '.($booking->scheduled_pickup_at_ist?->format('d M Y, h:i A') ?? $booking->travel_date->format('d M Y')).' IST).',
+                ! empty($data['is_admin_booking']) ? 'admin' : 'system',
+                $actorUser
+            );
 
             if ($isAutoQuery) {
                 // Admin Query notification for Admin Dashboard
@@ -539,193 +550,65 @@ class BookingService
     }
 
     /**
-     * Transition booking status following the strict workflow:
-     * Pending -> Confirmed -> Vehicle Assigned -> Driver Assigned -> Trip Started -> On The Way -> Completed (or Cancelled)
+     * Transition booking status using the strict 4-state lifecycle:
+     * Upcoming -> Running -> Completed (or Cancelled)
      */
     public function updateStatus(Booking $booking, string $newStatus, ?string $remarks = null, ?User $changedBy = null): Booking
     {
-        return DB::transaction(function () use ($booking, $newStatus, $remarks, $changedBy) {
-            $oldStatus = $booking->booking_status;
-            if ($oldStatus === $newStatus) {
-                return $booking;
-            }
+        $normalizedTarget = match ($newStatus) {
+            'Trip Started', 'On The Way', 'Started', 'On Trip' => Booking::STATUS_RUNNING,
+            'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned' => Booking::STATUS_UPCOMING,
+            default => $newStatus,
+        };
 
-            $isAdmin = $changedBy && in_array($changedBy->role, ['admin', 'manager', 'dispatcher', 'staff'], true);
-            if (! $booking->canTransitionTo($newStatus) && ! ($isAdmin && in_array($newStatus, ['Completed', 'Cancelled', 'Trip Started', 'Driver Assigned'], true))) {
-                throw ValidationException::withMessages([
-                    'booking_status' => ["Invalid status transition from '{$oldStatus}' to '{$newStatus}'."],
-                ]);
-            }
-
-            $booking->update([
-                'booking_status' => $newStatus,
-            ]);
-
-            // If status is Driver Assigned, create or activate related trip
-            if ($newStatus === 'Driver Assigned') {
-                Trip::updateOrCreate(
-                    ['booking_id' => $booking->id],
-                    [
-                        'vehicle_id' => $booking->vehicle_id,
-                        'driver_id' => $booking->driver_id,
-                        'status' => 'Driver Assigned',
-                        'trip_status' => 'Driver Assigned',
-                    ]
-                );
-            }
-
-            // Sync Trip status and timestamps if Trip exists
-            if ($booking->trip) {
-                $tripUpdate = [
-                    'status' => $newStatus,
-                    'trip_status' => $newStatus,
-                ];
-                if ($newStatus === 'Trip Started' && ! $booking->trip->started_at) {
-                    $tripUpdate['started_at'] = now();
-                    $tripUpdate['journey_status'] = 'Ongoing';
-                } elseif ($newStatus === 'Completed') {
-                    if (! $booking->trip->completed_at) {
-                        $tripUpdate['completed_at'] = now();
-                    }
-                    $tripUpdate['journey_status'] = 'Journey Completed';
-                    $tripUpdate['trip_status'] = ((float) $booking->balance_amount <= 0) ? 'Closed' : 'Open';
-                    if ((float) $booking->balance_amount <= 0) {
-                        $tripUpdate['closed_at'] = now();
-                        $tripUpdate['closed_by'] = $changedBy?->id;
-                        $tripUpdate['closure_reason'] = 'Completed and settled.';
-                    }
-                }
-                $booking->trip->update($tripUpdate);
-            }
-
-            // Release resources on completion or cancellation (only if not used in another active booking)
-            if ($newStatus === 'Completed' || $newStatus === 'Cancelled') {
-                if ($booking->vehicle_id) {
-                    $veh = Vehicle::find($booking->vehicle_id);
-                    if ($veh && ! in_array($veh->status, ['Maintenance', 'Inactive'], true)) {
-                        $hasOther = Booking::where('vehicle_id', $veh->id)
-                            ->where('id', '!=', $booking->id)
-                            ->whereNotIn('booking_status', ['Completed', 'Cancelled'])
-                            ->exists();
-                        if (! $hasOther) {
-                            $veh->update(['status' => 'Available']);
-                        }
-                    }
-                }
-                if ($booking->driver_id) {
-                    $drv = Driver::find($booking->driver_id);
-                    if ($drv && $drv->status !== 'Inactive') {
-                        $hasOther = Booking::where('driver_id', $drv->id)
-                            ->where('id', '!=', $booking->id)
-                            ->whereNotIn('booking_status', ['Completed', 'Cancelled'])
-                            ->exists();
-                        if (! $hasOther) {
-                            $drv->update(['status' => 'Available']);
-                        }
-                    }
-                }
-                if ($booking->trip) {
-                    if ($booking->trip->vehicle_id && $booking->trip->vehicle_id !== $booking->vehicle_id) {
-                        $tVeh = Vehicle::find($booking->trip->vehicle_id);
-                        if ($tVeh && ! in_array($tVeh->status, ['Maintenance', 'Inactive'], true)) {
-                            $hasOther = Booking::where('vehicle_id', $tVeh->id)
-                                ->where('id', '!=', $booking->id)
-                                ->whereNotIn('booking_status', ['Completed', 'Cancelled'])
-                                ->exists();
-                            if (! $hasOther) {
-                                $tVeh->update(['status' => 'Available']);
-                            }
-                        }
-                    }
-                    if ($booking->trip->driver_id && $booking->trip->driver_id !== $booking->driver_id) {
-                        $tDrv = Driver::find($booking->trip->driver_id);
-                        if ($tDrv && $tDrv->status !== 'Inactive') {
-                            $hasOther = Booking::where('driver_id', $tDrv->id)
-                                ->where('id', '!=', $booking->id)
-                                ->whereNotIn('booking_status', ['Completed', 'Cancelled'])
-                                ->exists();
-                            if (! $hasOther) {
-                                $tDrv->update(['status' => 'Available']);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // If transition to Trip Started, ensure vehicle and driver are marked On Trip
-            if ($newStatus === 'Trip Started' || $newStatus === 'On The Way') {
-                if ($booking->vehicle && $booking->vehicle->status !== 'Maintenance') {
-                    $booking->vehicle->update(['status' => 'On Trip']);
-                }
-                if ($booking->driver && $booking->driver->status !== 'Inactive') {
-                    $booking->driver->update(['status' => 'On Trip']);
-                }
-            }
-
-            // Audit Status History
-            $historyRemarks = $remarks ?: "Status transitioned from {$oldStatus} to {$newStatus}.";
-            BookingStatusHistory::create([
-                'booking_id' => $booking->id,
-                'changed_by' => $changedBy ? $changedBy->id : null,
-                'old_status' => $oldStatus,
-                'new_status' => $newStatus,
-                'remarks' => $historyRemarks,
-                'comment' => $historyRemarks,
-                'created_at' => now(),
-            ]);
-
-            try {
-                // Customer notification messages tailored to prompt requirement 14
-                $customerMessage = match ($newStatus) {
-                    'Confirmed' => "Your booking {$booking->booking_id} has been confirmed.",
-                    'Vehicle Assigned' => "Vehicle has been assigned to booking {$booking->booking_id}.",
-                    'Driver Assigned' => 'Driver has been assigned.',
-                    'Trip Started' => 'Your trip has started.',
-                    'On The Way' => "Your cab is on the way for booking {$booking->booking_id}.",
-                    'Completed' => 'Your trip has been completed.',
-                    'Cancelled' => "Your booking {$booking->booking_id} has been cancelled.",
-                    default => "Your booking {$booking->booking_id} is now {$newStatus}.",
-                };
-
-                if ($booking->customer_id) {
-                    Notification::create([
-                        'user_id' => $booking->customer_id,
-                        'title' => "Booking #{$booking->booking_id} {$newStatus}",
-                        'message' => $customerMessage,
-                        'type' => 'trip',
-                        'action_url' => '/customer/bookings/'.$booking->id,
-                    ]);
-                }
-
-                // Broadcast status transition to all admin devices
-                Notification::create([
-                    'user_id' => null,
-                    'title' => "⚡ Booking #{$booking->booking_id} Status: {$newStatus}",
-                    'message' => "Booking #{$booking->booking_id} updated to '{$newStatus}'".($remarks ? " ({$remarks})" : '').'.',
-                    'type' => 'booking',
-                    'action_url' => '/admin/bookings/'.$booking->id,
-                ]);
-
-                // WhatsApp notifications based on new status
-                $waVars = $this->whatsapp->bookingVariables($booking);
-                $customerPhone = $this->whatsapp->getCustomerPhone($booking);
-
-                $waEvent = match ($newStatus) {
-                    'Confirmed' => 'booking_confirmed',
-                    'Trip Started', 'On The Way' => 'trip_started',
-                    'Completed' => 'trip_completed',
-                    'Cancelled' => 'booking_cancelled',
-                    default => null,
-                };
-
-                if ($waEvent) {
-                    $this->whatsapp->sendEvent($waEvent, $waVars, $customerPhone, $booking);
-                }
-            } catch (\Throwable $ne) {
-                Log::warning("Notification dispatch failed for booking {$booking->booking_id}: ".$ne->getMessage());
-            }
-
+        if ($booking->booking_status === $normalizedTarget) {
             return $booking;
+        }
+
+        if ($booking->isCancelled()) {
+            throw ValidationException::withMessages([
+                'booking_status' => ['Cancelled bookings cannot change status.'],
+            ]);
+        }
+
+        if ($booking->isCompleted()) {
+            throw ValidationException::withMessages([
+                'booking_status' => ['Completed bookings cannot change or revert status.'],
+            ]);
+        }
+
+        $lifecycle = app(BookingLifecycleService::class);
+
+        if ($normalizedTarget === Booking::STATUS_RUNNING) {
+            return $lifecycle->transitionToRunning($booking, 'admin', $changedBy, $remarks);
+        }
+
+        if ($normalizedTarget === Booking::STATUS_COMPLETED) {
+            return $lifecycle->markAsDropped($booking, $changedBy, $remarks);
+        }
+
+        if ($normalizedTarget === Booking::STATUS_CANCELLED) {
+            return $this->cancelBooking($booking, $remarks ?: 'Cancelled by administrator.', $changedBy);
+        }
+
+        return DB::transaction(function () use ($booking, $normalizedTarget, $remarks, $changedBy, $lifecycle) {
+            $oldStatus = $booking->booking_status;
+            $booking->update([
+                'booking_status' => $normalizedTarget,
+                'confirmed_at' => $booking->confirmed_at ?? Carbon::now('Asia/Kolkata'),
+            ]);
+
+            $lifecycle->recordActivity(
+                $booking,
+                'booking_confirmed',
+                $oldStatus,
+                $normalizedTarget,
+                $remarks ?: "Status transitioned from {$oldStatus} to {$normalizedTarget}.",
+                $changedBy ? 'admin' : 'system',
+                $changedBy
+            );
+
+            return $booking->fresh();
         });
     }
 
@@ -771,23 +654,25 @@ class BookingService
                 $booking->trip->update(['vehicle_id' => $vehicle->id]);
             }
 
-            // Booking status: Confirmed -> Vehicle Assigned (or advance from Pending)
+            // Keep canonical lifecycle status (Upcoming / Running)
             $oldStatus = $booking->booking_status;
-            $newStatus = 'Vehicle Assigned';
+            $newStatus = $booking->isRunning() ? Booking::STATUS_RUNNING : Booking::STATUS_UPCOMING;
 
             $remarks = "Vehicle {$vehicle->name} ({$vehicle->registration_number}) assigned by ".($admin?->name ?? 'Administrator').'.';
 
-            $booking->update(['booking_status' => $newStatus]);
+            if ($oldStatus !== $newStatus) {
+                $booking->update(['booking_status' => $newStatus]);
+            }
 
-            BookingStatusHistory::create([
-                'booking_id' => $booking->id,
-                'changed_by' => $admin?->id,
-                'old_status' => $oldStatus,
-                'new_status' => $newStatus,
-                'remarks' => $remarks,
-                'comment' => $remarks,
-                'created_at' => now(),
-            ]);
+            app(BookingLifecycleService::class)->recordActivity(
+                $booking,
+                'vehicle_assigned',
+                $oldStatus,
+                $newStatus,
+                $remarks,
+                'admin',
+                $admin
+            );
 
             // Customer notification
             Notification::create([
@@ -857,34 +742,35 @@ class BookingService
                 $driver->update(['status' => 'Assigned']);
             }
 
-            // Booking status: Vehicle Assigned -> Driver Assigned
+            // Keep canonical lifecycle status (Upcoming / Running)
             $oldStatus = $booking->booking_status;
-            $newStatus = 'Driver Assigned';
+            $newStatus = $booking->isRunning() ? Booking::STATUS_RUNNING : Booking::STATUS_UPCOMING;
 
-            $booking->update(['booking_status' => $newStatus]);
+            if ($oldStatus !== $newStatus) {
+                $booking->update(['booking_status' => $newStatus]);
+            }
 
-            // Section 10: Once a booking becomes Driver Assigned, create or activate the related trip
             Trip::updateOrCreate(
                 ['booking_id' => $booking->id],
                 [
                     'vehicle_id' => $booking->vehicle_id,
                     'driver_id' => $driver->id,
-                    'status' => 'Driver Assigned',
-                    'trip_status' => 'Driver Assigned',
+                    'status' => $newStatus,
+                    'trip_status' => 'Open',
                 ]
             );
 
             $remarks = "Chauffeur {$driver->name} ({$driver->mobile}) assigned by ".($admin?->name ?? 'Administrator').'.';
 
-            BookingStatusHistory::create([
-                'booking_id' => $booking->id,
-                'changed_by' => $admin?->id,
-                'old_status' => $oldStatus,
-                'new_status' => $newStatus,
-                'remarks' => $remarks,
-                'comment' => $remarks,
-                'created_at' => now(),
-            ]);
+            app(BookingLifecycleService::class)->recordActivity(
+                $booking,
+                'driver_assigned',
+                $oldStatus,
+                $newStatus,
+                $remarks,
+                'admin',
+                $admin
+            );
 
             // Customer notification: Section 14: "Driver has been assigned."
             Notification::create([
@@ -994,15 +880,15 @@ class BookingService
 
             $remarks = 'Booking cancelled by '.($cancelledBy?->name ?? 'Administrator').". Reason: {$reason}";
 
-            BookingStatusHistory::create([
-                'booking_id' => $booking->id,
-                'changed_by' => $cancelledBy?->id,
-                'old_status' => $oldStatus,
-                'new_status' => 'Cancelled',
-                'remarks' => $remarks,
-                'comment' => $remarks,
-                'created_at' => now(),
-            ]);
+            app(BookingLifecycleService::class)->recordActivity(
+                $booking,
+                'booking_cancelled',
+                $oldStatus,
+                Booking::STATUS_CANCELLED,
+                $remarks,
+                $cancelledBy ? 'admin' : 'system',
+                $cancelledBy
+            );
 
             Notification::create([
                 'user_id' => $booking->customer_id,

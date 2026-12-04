@@ -20,15 +20,53 @@ class Booking extends Model
 
     public const CATEGORY_TP = 'TP';
 
+    public const STATUS_UPCOMING = 'Upcoming';
+
+    public const STATUS_RUNNING = 'Running';
+
+    public const STATUS_COMPLETED = 'Completed';
+
+    public const STATUS_CANCELLED = 'Cancelled';
+
+    public const STATUSES = [
+        self::STATUS_UPCOMING,
+        self::STATUS_RUNNING,
+        self::STATUS_COMPLETED,
+        self::STATUS_CANCELLED,
+    ];
+
+    public const PAY_UNPAID = 'Unpaid';
+
+    public const PAY_ADVANCE = 'Advance Paid';
+
+    public const PAY_PARTIAL = 'Partially Paid';
+
+    public const PAY_PAID = 'Fully Paid';
+
+    public const PAY_REFUND_PENDING = 'Refund Pending';
+
+    public const PAY_REFUNDED = 'Refunded';
+
+    public const PAYMENT_STATUSES = [
+        self::PAY_UNPAID,
+        self::PAY_ADVANCE,
+        self::PAY_PARTIAL,
+        self::PAY_PAID,
+        self::PAY_REFUND_PENDING,
+        self::PAY_REFUNDED,
+    ];
+
     public const WORKFLOW_TRANSITIONS = [
-        'Pending' => ['Confirmed', 'Cancelled'],
-        'Confirmed' => ['Vehicle Assigned', 'Driver Assigned', 'Trip Started', 'Completed', 'Cancelled'],
-        'Vehicle Assigned' => ['Driver Assigned', 'Trip Started', 'Completed', 'Cancelled'],
-        'Driver Assigned' => ['Trip Started', 'On The Way', 'Completed', 'Cancelled'],
-        'Trip Started' => ['On The Way', 'Completed', 'Cancelled'],
-        'On The Way' => ['Completed', 'Cancelled'],
-        'Completed' => [],
-        'Cancelled' => [],
+        self::STATUS_UPCOMING => [self::STATUS_RUNNING, self::STATUS_COMPLETED, self::STATUS_CANCELLED],
+        self::STATUS_RUNNING => [self::STATUS_COMPLETED, self::STATUS_CANCELLED],
+        self::STATUS_COMPLETED => [],
+        self::STATUS_CANCELLED => [],
+        'Pending' => [self::STATUS_UPCOMING, self::STATUS_RUNNING, self::STATUS_CANCELLED],
+        'Confirmed' => [self::STATUS_UPCOMING, self::STATUS_RUNNING, self::STATUS_COMPLETED, self::STATUS_CANCELLED],
+        'Vehicle Assigned' => [self::STATUS_UPCOMING, self::STATUS_RUNNING, self::STATUS_COMPLETED, self::STATUS_CANCELLED],
+        'Driver Assigned' => [self::STATUS_UPCOMING, self::STATUS_RUNNING, self::STATUS_COMPLETED, self::STATUS_CANCELLED],
+        'Trip Started' => [self::STATUS_COMPLETED, self::STATUS_CANCELLED],
+        'On The Way' => [self::STATUS_COMPLETED, self::STATUS_CANCELLED],
     ];
 
     protected $fillable = [
@@ -93,10 +131,16 @@ class Booking extends Model
         'gst_amount',
         'is_interstate',
         'total_amount',
+        'advance_amount',
         'paid_amount',
         'balance_amount',
         'payment_status',
         'booking_status',
+        'confirmed_at',
+        'running_at',
+        'dropped_at',
+        'completed_at',
+        'completed_by',
         'notes',
         'cancellation_reason',
         'cancelled_at',
@@ -133,8 +177,13 @@ class Booking extends Model
         'corporate_agreed_rate' => 'decimal:2',
         'travel_partner_commission' => 'decimal:2',
         'total_amount' => 'decimal:2',
+        'advance_amount' => 'decimal:2',
         'paid_amount' => 'decimal:2',
         'balance_amount' => 'decimal:2',
+        'confirmed_at' => 'datetime',
+        'running_at' => 'datetime',
+        'dropped_at' => 'datetime',
+        'completed_at' => 'datetime',
         'terms_accepted' => 'boolean',
         'terms_accepted_at' => 'datetime',
         'pricing_details' => 'array',
@@ -213,29 +262,94 @@ class Booking extends Model
 
     public function recalculateFinancials(): void
     {
-        $total = (float) $this->total_amount;
-        $paid = (float) $this->paid_amount;
+        $total = round((float) $this->total_amount, 2);
+        $paid = round((float) $this->paid_amount, 2);
+        $advance = round((float) ($this->advance_amount ?? 0), 2);
         $this->balance_amount = max(0, round($total - $paid, 2));
 
-        if ($this->payment_status !== 'Refunded') {
-            if ($total > 0 && $paid >= $total) {
-                $this->payment_status = 'Paid';
-            } elseif ($paid > 0) {
-                $this->payment_status = 'Partial';
+        // Payment status is strictly independent from booking_status
+        if (! in_array($this->payment_status, [self::PAY_REFUNDED, self::PAY_REFUND_PENDING], true)) {
+            if ($paid <= 0) {
+                $this->payment_status = self::PAY_UNPAID;
+            } elseif ($total > 0 && $paid >= $total) {
+                $this->payment_status = self::PAY_PAID;
+            } elseif ($this->balance_amount <= 0 && $paid > 0) {
+                $this->payment_status = self::PAY_PAID;
+            } elseif ($advance > 0 && abs($paid - $advance) < 0.01) {
+                $this->payment_status = self::PAY_ADVANCE;
             } else {
-                $this->payment_status = 'Pending';
+                $this->payment_status = self::PAY_PARTIAL;
             }
         }
     }
 
+    public function getAdditionalPaymentsAmountAttribute(): float
+    {
+        return max(0, round((float) $this->paid_amount - (float) ($this->advance_amount ?? 0), 2));
+    }
+
+    public function getScheduledPickupAtIstAttribute(): ?\Carbon\Carbon
+    {
+        if (! $this->travel_date) {
+            return null;
+        }
+
+        $dateStr = $this->travel_date->format('Y-m-d');
+        $timeStr = trim((string) ($this->travel_time ?: '00:00:00'));
+
+        try {
+            if (preg_match('/^\d{2}:\d{2}$/', $timeStr)) {
+                $timeStr .= ':00';
+            }
+
+            return \Carbon\Carbon::parse("{$dateStr} {$timeStr}", 'Asia/Kolkata');
+        } catch (\Throwable) {
+            return \Carbon\Carbon::parse($dateStr.' 00:00:00', 'Asia/Kolkata');
+        }
+    }
+
+    public function getIsPaymentPendingAttribute(): bool
+    {
+        if ($this->isCancelled()) {
+            return false;
+        }
+
+        return (float) $this->balance_amount > 0
+            || in_array($this->payment_status, [self::PAY_UNPAID, self::PAY_ADVANCE, self::PAY_PARTIAL, 'Pending', 'Partial'], true);
+    }
+
+    public function scopePaymentPending($query)
+    {
+        return $query->where('booking_status', '!=', self::STATUS_CANCELLED)
+            ->where(function ($q) {
+                $q->where('balance_amount', '>', 0)
+                    ->orWhereIn('payment_status', [self::PAY_UNPAID, self::PAY_ADVANCE, self::PAY_PARTIAL, 'Pending', 'Partial']);
+            });
+    }
+
+    public function isPaidInFull(): bool
+    {
+        return (float) $this->balance_amount <= 0 && (float) $this->paid_amount > 0;
+    }
+
     public function isCancelled(): bool
     {
-        return $this->booking_status === 'Cancelled';
+        return $this->booking_status === self::STATUS_CANCELLED;
     }
 
     public function isCompleted(): bool
     {
-        return $this->booking_status === 'Completed';
+        return $this->booking_status === self::STATUS_COMPLETED;
+    }
+
+    public function isRunning(): bool
+    {
+        return in_array($this->booking_status, [self::STATUS_RUNNING, 'Trip Started', 'On The Way'], true);
+    }
+
+    public function isUpcoming(): bool
+    {
+        return in_array($this->booking_status, [self::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned'], true);
     }
 
     public function canTransitionTo(string $targetStatus): bool
@@ -378,6 +492,11 @@ class Booking extends Model
     public function cancelledBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cancelled_by');
+    }
+
+    public function completedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'completed_by');
     }
 
     public function feedback(): HasOne

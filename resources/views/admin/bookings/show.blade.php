@@ -15,10 +15,10 @@
                 Booking {{ $booking->booking_id }}
             </h1>
             <span class="badge badge-lg
-                {{ $booking->booking_status === 'Completed' ? 'badge-success' : '' }}
-                {{ in_array($booking->booking_status, ['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned']) ? 'badge-primary' : '' }}
-                {{ in_array($booking->booking_status, ['Trip Started', 'On The Way']) ? 'badge-warning' : '' }}
-                {{ $booking->booking_status === 'Cancelled' ? 'badge-danger' : '' }}
+                {{ $booking->isCompleted() ? 'badge-success' : '' }}
+                {{ $booking->isUpcoming() ? 'badge-primary' : '' }}
+                {{ $booking->isRunning() ? 'badge-warning' : '' }}
+                {{ $booking->isCancelled() ? 'badge-danger' : '' }}
             ">
                 {{ $booking->booking_status }}
             </span>
@@ -26,24 +26,11 @@
     </div>
 
     <div class="d-flex align-center gap-2 flex-wrap">
-        <!-- Confirm Button if Pending -->
-        @if($booking->booking_status === 'Pending')
-            <form action="{{ route('admin.bookings.confirm', $booking->id) }}" method="POST">
-                @csrf
-                <button type="submit" class="btn btn-success btn-sm" style="background: #059669; color: #fff;">
-                    <x-icon name="circle-check" size="16" style="margin-right: 6px;" /> Confirm Booking
-                </button>
-            </form>
-        @endif
-
-        <!-- Complete Trip & Free Fleet Button -->
-        @if(!in_array($booking->booking_status, ['Completed', 'Cancelled', 'Pending']))
-            <form action="{{ route('admin.bookings.complete', $booking->id) }}" method="POST" onsubmit="return confirm('Complete this trip now and release assigned vehicle & driver to Available?');">
-                @csrf
-                <button type="submit" class="btn btn-sm" style="background: #059669; border: 1px solid #059669; color: #fff; font-weight: 700;">
-                    <x-icon name="circle-check" size="16" style="margin-right: 4px;" /> Complete Trip & Free Fleet
-                </button>
-            </form>
+        <!-- Mark as Dropped Button (Confirmation Dialog) -->
+        @if(! $booking->isCompleted() && ! $booking->isCancelled())
+            <button type="button" class="btn btn-sm" onclick="document.getElementById('mark-dropped-modal').style.display='flex'" style="background: #059669; border: 1px solid #059669; color: #fff; font-weight: 700;">
+                <x-icon name="circle-check" size="16" style="margin-right: 4px;" /> Mark as Dropped
+            </button>
         @endif
 
         <!-- Invoice -->
@@ -580,23 +567,42 @@ Regarding your booking *{{ $booking->booking_id }}* from {{ $booking->pickup_loc
             </div>
         </div>
 
-        <!-- 3. Controlled Status Workflow -->
+        <!-- 3. Controlled Status Workflow & Lifecycle Timestamps -->
         <div class="card mb-4" style="border-top: 4px solid var(--primary);">
             <div class="d-flex justify-between align-center mb-3">
                 <h3 style="font-size: 1.05rem; font-weight: 800; color: var(--dark-950); margin: 0;">
-                    <x-icon name="zap" size="20" class="text-primary" style="margin-right: 6px;" /> Controlled Status Workflow
+                    <x-icon name="zap" size="20" class="text-primary" style="margin-right: 6px;" /> Automated Lifecycle &amp; Status Workflow
                 </h3>
-                <span class="badge badge-lg badge-primary">
+                <span class="badge badge-lg {{ $booking->isCompleted() ? 'badge-success' : ($booking->isRunning() ? 'badge-warning' : ($booking->isCancelled() ? 'badge-danger' : 'badge-primary')) }}">
                     Current: {{ $booking->booking_status }}
                 </span>
             </div>
 
-            @if(in_array($booking->booking_status, ['Completed', 'Cancelled']))
+            <div class="grid grid-4 gap-2 mb-3" style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 0.75rem; font-size: 0.78rem;">
+                <div>
+                    <span style="color: #64748B; display: block; font-weight: 700; text-transform: uppercase; font-size: 0.68rem;">Confirmed At (IST)</span>
+                    <strong>{{ $booking->confirmed_at ? $booking->confirmed_at->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') : $booking->created_at?->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }}</strong>
+                </div>
+                <div>
+                    <span style="color: #64748B; display: block; font-weight: 700; text-transform: uppercase; font-size: 0.68rem;">Moved to Running</span>
+                    <strong>{{ $booking->running_at ? $booking->running_at->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') : '—' }}</strong>
+                </div>
+                <div>
+                    <span style="color: #64748B; display: block; font-weight: 700; text-transform: uppercase; font-size: 0.68rem;">Customer Dropped At</span>
+                    <strong>{{ $booking->dropped_at ? $booking->dropped_at->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') : '—' }}</strong>
+                </div>
+                <div>
+                    <span style="color: #64748B; display: block; font-weight: 700; text-transform: uppercase; font-size: 0.68rem;">Completed By</span>
+                    <strong>{{ $booking->completedBy?->name ?? ($booking->completed_at ? 'Administrator' : '—') }}</strong>
+                </div>
+            </div>
+
+            @if($booking->isCompleted() || $booking->isCancelled())
                 <div class="alert alert-info" style="margin: 0;">
-                    This booking has reached its final state: <strong>{{ $booking->booking_status }}</strong>. No further status changes are permitted.
-                    @if(($booking->booking_status === 'Cancelled' || $booking->isCancelled()) && $booking->cancelled_at)
+                    This booking has reached its final state: <strong>{{ $booking->booking_status }}</strong>. No further lifecycle transitions are permitted.
+                    @if($booking->isCancelled() && $booking->cancelled_at)
                         <div style="font-size: 0.85rem; margin-top: 0.35rem;">
-                            Cancelled on {{ $booking->cancelled_at->format('d M, Y h:i A') }} by {{ $booking->cancelledBy->name ?? 'Administrator' }}. Reason: {{ $booking->cancellation_reason }}
+                            Cancelled on {{ $booking->cancelled_at->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }} IST by {{ $booking->cancelledBy->name ?? 'Administrator' }}. Reason: {{ $booking->cancellation_reason }}
                         </div>
                     @endif
                 </div>
@@ -606,7 +612,7 @@ Regarding your booking *{{ $booking->booking_id }}* from {{ $booking->pickup_loc
                     <div>
                         <label class="form-label" style="font-size: 0.8rem; font-weight: 700;">Allowed Next Workflow Status</label>
                         <select name="booking_status" class="form-select" required>
-                            @foreach(\App\Models\Booking::WORKFLOW_TRANSITIONS[$booking->booking_status] ?? [] as $st)
+                            @foreach(\App\Models\Booking::WORKFLOW_TRANSITIONS[$booking->booking_status] ?? [\App\Models\Booking::STATUS_RUNNING, \App\Models\Booking::STATUS_COMPLETED, \App\Models\Booking::STATUS_CANCELLED] as $st)
                                 <option value="{{ $st }}">Advance to: {{ $st }}</option>
                             @endforeach
                         </select>
@@ -626,49 +632,56 @@ Regarding your booking *{{ $booking->booking_id }}* from {{ $booking->pickup_loc
 
                 <div class="mt-3 pt-3" style="border-top: 1px dashed var(--slate-200); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
                     <div style="font-size: 0.85rem; color: #065F46;">
-                        <strong>Quick Action:</strong> Finish journey immediately and set assigned vehicle & chauffeur to <strong>Available</strong>.
+                        <strong>Drop Confirmation:</strong> Confirm customer drop-off to mark booking Completed and release vehicle &amp; chauffeur.
                     </div>
-                    <form action="{{ route('admin.bookings.complete', $booking->id) }}" method="POST" onsubmit="return confirm('Complete this trip now and release assigned vehicle & driver to Available?');">
-                        @csrf
-                        <button type="submit" class="btn btn-sm" style="background: #059669; border: 1px solid #059669; color: #fff; font-weight: 700;">
-                            <x-icon name="check" :size="14" style="margin-right:4px;" /> Complete Trip & Free Fleet
-                        </button>
-                    </form>
+                    <button type="button" class="btn btn-sm" onclick="document.getElementById('mark-dropped-modal').style.display='flex'" style="background: #059669; border: 1px solid #059669; color: #fff; font-weight: 700;">
+                        <x-icon name="check" :size="14" style="margin-right:4px;" /> Mark as Dropped
+                    </button>
                 </div>
             @endif
         </div>
 
-        <!-- 4. Status History Table: Section 6 -->
+        <!-- 4. Activity History & Notifications Audit Log -->
         <div class="card mb-4">
             <h3 style="font-size: 1.05rem; font-weight: 800; color: var(--dark-950); margin-bottom: 1rem;">
-                <x-icon name="clipboard-list" size="20" class="text-primary" style="margin-right: 6px;" /> Booking Status History (Audit Trail)
+                <x-icon name="clipboard-list" size="20" class="text-primary" style="margin-right: 6px;" /> Booking Activity History (IST Audit Trail)
             </h3>
 
             <div class="table-responsive">
-                <table class="table" style="font-size: 0.85rem;">
+                <table class="table" style="font-size: 0.84rem;">
                     <thead>
                         <tr>
-                            <th>Date & Time</th>
+                            <th>Timestamp (IST)</th>
+                            <th>Event</th>
                             <th>Transition</th>
-                            <th>Changed By</th>
-                            <th>Remarks</th>
+                            <th>Source / Actor</th>
+                            <th>Details</th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse($booking->statusHistories as $history)
                             <tr>
                                 <td style="white-space: nowrap; color: var(--slate-600); font-weight: 600;">
-                                    {{ $history->created_at->format('d M Y, h:i A') }}
+                                    {{ $history->created_at?->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }}
                                 </td>
                                 <td style="white-space: nowrap;">
-                                    @if($history->old_status)
+                                    <span class="badge" style="background: #EFF6FF; color: #1D4ED8; font-weight: 700;">
+                                        {{ $history->event_label }}
+                                    </span>
+                                </td>
+                                <td style="white-space: nowrap;">
+                                    @if($history->old_status && $history->old_status !== $history->new_status)
                                         <span class="badge" style="background: var(--slate-200); color: var(--slate-700);">{{ $history->old_status }}</span>
-                                        ➔
+                                        &rarr;
                                     @endif
                                     <span class="badge badge-primary">{{ $history->new_status }}</span>
                                 </td>
                                 <td style="white-space: nowrap; font-weight: 700;">
-                                    {{ $history->changer->name ?? 'Administrator' }}
+                                    @if(($history->source ?? 'admin') === 'system')
+                                        <span style="color: #7C3AED;">System (Auto)</span>
+                                    @else
+                                        {{ $history->changer->name ?? ucfirst($history->source ?? 'Admin') }}
+                                    @endif
                                 </td>
                                 <td>
                                     {{ $history->remarks ?: $history->comment }}
@@ -676,8 +689,8 @@ Regarding your booking *{{ $booking->booking_id }}* from {{ $booking->pickup_loc
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="4" style="text-align: center; color: var(--slate-500); padding: 1.5rem;">
-                                    No status changes recorded yet.
+                                <td colspan="5" style="text-align: center; color: var(--slate-500); padding: 1.5rem;">
+                                    No activity history recorded yet.
                                 </td>
                             </tr>
                         @endforelse
@@ -707,22 +720,30 @@ Regarding your booking *{{ $booking->booking_id }}* from {{ $booking->pickup_loc
                 <h3 style="font-size: 1.05rem; font-weight: 800; color: var(--dark-950); margin: 0;">
                     <x-icon name="credit-card" size="20" class="text-primary" style="margin-right: 6px;" /> Financial Information
                 </h3>
-                <span class="badge badge-lg {{ $booking->payment_status === 'Paid' ? 'badge-paid' : ($booking->payment_status === 'Partial' ? 'badge-warning' : 'badge-pending') }}">
+                <span class="badge badge-lg {{ in_array($booking->payment_status, ['Fully Paid', 'Paid'], true) ? 'badge-paid' : (in_array($booking->payment_status, ['Advance Paid', 'Partially Paid', 'Partial'], true) ? 'badge-warning' : 'badge-pending') }}">
                     {{ $booking->payment_status }}
                 </span>
             </div>
 
             <div style="background: var(--slate-50); border-radius: 8px; padding: 1.25rem; margin-bottom: 1.5rem;">
-                <div class="d-flex justify-between align-center mb-2" style="font-size: 0.95rem;">
-                    <span style="color: var(--slate-600);">Total Amount:</span>
-                    <strong style="font-size: 1.2rem; color: var(--dark-950);">₹{{ number_format($booking->total_amount, 2) }}</strong>
+                <div class="d-flex justify-between align-center mb-2" style="font-size: 0.92rem;">
+                    <span style="color: var(--slate-600);">Total Booking Amount:</span>
+                    <strong style="font-size: 1.15rem; color: var(--dark-950);">₹{{ number_format($booking->total_amount, 2) }}</strong>
                 </div>
-                <div class="d-flex justify-between align-center mb-2" style="font-size: 0.95rem;">
-                    <span style="color: var(--slate-600);">Paid Amount:</span>
+                <div class="d-flex justify-between align-center mb-2" style="font-size: 0.9rem;">
+                    <span style="color: var(--slate-600);">Advance Payment:</span>
+                    <strong style="color: #2563EB;">₹{{ number_format($booking->advance_amount ?? 0, 2) }}</strong>
+                </div>
+                <div class="d-flex justify-between align-center mb-2" style="font-size: 0.9rem;">
+                    <span style="color: var(--slate-600);">Additional Payments:</span>
+                    <strong style="color: #0284C7;">₹{{ number_format($booking->additional_payments_amount, 2) }}</strong>
+                </div>
+                <div class="d-flex justify-between align-center mb-2" style="font-size: 0.92rem;">
+                    <span style="color: var(--slate-600);">Total Amount Received:</span>
                     <strong style="font-size: 1.15rem; color: #059669;">₹{{ number_format($booking->paid_amount, 2) }}</strong>
                 </div>
                 <div class="d-flex justify-between align-center pt-2" style="border-top: 1.5px solid var(--slate-200); font-size: 1rem;">
-                    <span style="font-weight: 800; color: var(--dark-950);">Balance:</span>
+                    <span style="font-weight: 800; color: var(--dark-950);">Outstanding Balance:</span>
                     <strong style="font-size: 1.3rem; color: {{ $booking->balance_amount > 0 ? '#DC2626' : '#16A34A' }};">
                         ₹{{ number_format($booking->balance_amount, 2) }}
                     </strong>
@@ -1005,6 +1026,44 @@ Regarding your booking *{{ $booking->booking_id }}* from {{ $booking->pickup_loc
         @endif
     </div>
 </div>
+
+{{-- Mark as Dropped Confirmation Modal --}}
+@if(! $booking->isCompleted() && ! $booking->isCancelled())
+<div id="mark-dropped-modal"
+    style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9999;align-items:center;justify-content:center;padding:1rem;">
+    <div style="background:#fff;border-radius:12px;padding:24px;width:100%;max-width:480px;box-shadow:0 20px 60px rgba(0,0,0,0.3);">
+        <div class="d-flex align-items-center justify-content-between mb-3 pb-2" style="border-bottom: 1px solid #E2E8F0;">
+            <h5 style="font-weight:800;margin:0;color:#065F46;">Mark Customer Dropped - {{ $booking->booking_id }}</h5>
+            <button type="button" onclick="document.getElementById('mark-dropped-modal').style.display='none'"
+                style="background:none;border:none;font-size:1.2rem;cursor:pointer;">&times;</button>
+        </div>
+        <div style="background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;border-radius:8px;padding:0.85rem 1rem;margin-bottom:1rem;font-weight:700;">
+            Has the customer been successfully dropped?
+        </div>
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:0.75rem 1rem;margin-bottom:1rem;font-size:0.84rem;">
+            <div>Total Booking Amount: <strong>₹{{ number_format($booking->total_amount, 2) }}</strong></div>
+            <div>Amount Received: <strong style="color:#059669;">₹{{ number_format($booking->paid_amount, 2) }}</strong></div>
+            <div>Outstanding Balance: <strong style="color:{{ $booking->balance_amount > 0 ? '#DC2626' : '#059669' }};">₹{{ number_format($booking->balance_amount, 2) }}</strong> ({{ $booking->payment_status }})</div>
+        </div>
+        <form method="POST" action="{{ route('admin.bookings.mark-dropped', $booking->id) }}">
+            @csrf
+            <div class="form-group mb-3">
+                <label class="form-label fw-semibold">Actual Drop Date &amp; Time (IST)</label>
+                <input type="datetime-local" name="dropped_at" class="form-control" value="{{ now('Asia/Kolkata')->format('Y-m-d\TH:i') }}">
+            </div>
+            <div class="form-group mb-3">
+                <label class="form-label fw-semibold">Drop Remarks (Optional)</label>
+                <input type="text" name="remarks" class="form-control" placeholder="e.g. Customer safely dropped at destination.">
+            </div>
+            <div class="d-flex justify-end gap-2">
+                <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('mark-dropped-modal').style.display='none'">No, Cancel</button>
+                <button type="submit" class="btn btn-success btn-sm">Yes, Confirm Drop &amp; Complete</button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
+
 @push('scripts')
 <script>
 function copyDriverDutySlip() {

@@ -58,7 +58,7 @@
         <div style="min-width: 170px;">
             <select name="status" class="form-select form-select-sm">
                 <option value="">-- All Journey Statuses --</option>
-                @foreach(['Scheduled', 'Driver Assigned', 'Trip Started', 'On The Way', 'Completed', 'Cancelled'] as $st)
+                @foreach(['Upcoming', 'Running', 'Completed', 'Cancelled'] as $st)
                     <option value="{{ $st }}" {{ request('status') === $st ? 'selected' : '' }}>{{ $st }}</option>
                 @endforeach
             </select>

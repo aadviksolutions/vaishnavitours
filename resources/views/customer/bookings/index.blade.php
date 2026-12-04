@@ -108,7 +108,7 @@
                                 <td>
                                     @if($booking->vehicle)
                                         <div style="font-weight: 700;">{{ $booking->vehicle->name }}</div>
-                                        @if(in_array($booking->booking_status, ['Started', 'On Trip', 'Completed']))
+                                        @if($booking->isRunning() || $booking->isCompleted())
                                             <div style="font-size: 0.75rem; color: var(--slate-500); font-family: monospace;">{{ $booking->vehicle->registration_number }}</div>
                                         @else
                                             <div style="font-size: 0.75rem; color: var(--slate-500);">{{ $booking->vehicle->vehicle_type }} • <span style="font-style: italic;">Cab number shared on dispatch</span></div>
@@ -126,16 +126,16 @@
                                     @endif
                                 </td>
                                 <td style="white-space: nowrap;">
-                                    <span class="badge badge-sm {{ $booking->payment_status === 'Paid' ? 'badge-paid' : ($booking->payment_status === 'Partial' ? 'badge-warning' : 'badge-pending') }}">
+                                    <span class="badge badge-sm {{ in_array($booking->payment_status, ['Fully Paid', 'Paid'], true) ? 'badge-paid' : (in_array($booking->payment_status, ['Advance Paid', 'Partially Paid', 'Partial'], true) ? 'badge-warning' : 'badge-pending') }}">
                                         {{ $booking->payment_status }}
                                     </span>
                                 </td>
                                 <td style="white-space: nowrap;">
                                     <span class="badge badge-sm
-                                        {{ $booking->booking_status === 'Completed' ? 'badge-success' : '' }}
-                                        {{ in_array($booking->booking_status, ['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned']) ? 'badge-primary' : '' }}
-                                        {{ in_array($booking->booking_status, ['Trip Started', 'On The Way']) ? 'badge-warning' : '' }}
-                                        {{ $booking->booking_status === 'Cancelled' ? 'badge-danger' : '' }}
+                                        {{ $booking->isCompleted() ? 'badge-success' : '' }}
+                                        {{ $booking->isUpcoming() ? 'badge-primary' : '' }}
+                                        {{ $booking->isRunning() ? 'badge-warning' : '' }}
+                                        {{ $booking->isCancelled() ? 'badge-danger' : '' }}
                                     ">
                                         {{ $booking->booking_status }}
                                     </span>

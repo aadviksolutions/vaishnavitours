@@ -39,9 +39,48 @@
     </div>
 @endif
 
+<!-- Organized Lifecycle Tabs -->
+@php
+    $tabItems = [
+        'all' => ['label' => 'All Bookings', 'count' => $tabCounts['all'] ?? $bookings->total(), 'color' => '#2563EB', 'bg' => '#EFF6FF'],
+        'upcoming' => ['label' => 'Upcoming', 'count' => $tabCounts['upcoming'] ?? 0, 'color' => '#4F46E5', 'bg' => '#EEF2FF'],
+        'running' => ['label' => 'Running', 'count' => $tabCounts['running'] ?? 0, 'color' => '#7C3AED', 'bg' => '#FAF5FF'],
+        'completed' => ['label' => 'Completed', 'count' => $tabCounts['completed'] ?? 0, 'color' => '#059669', 'bg' => '#ECFDF5'],
+        'cancelled' => ['label' => 'Cancelled', 'count' => $tabCounts['cancelled'] ?? 0, 'color' => '#DC2626', 'bg' => '#FEF2F2'],
+    ];
+    $currentTab = $activeTab ?? 'all';
+@endphp
+
+<div class="d-flex align-center justify-between flex-wrap gap-2 mb-3">
+    <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+        @foreach($tabItems as $tabKey => $tabMeta)
+            @php $isActive = $currentTab === $tabKey && request('payment_status') !== 'pending_all'; @endphp
+            <a href="{{ route('admin.bookings.index', array_merge(request()->except(['page', 'tab', 'status', 'filter']), ['tab' => $tabKey])) }}"
+               style="display: inline-flex; align-items: center; gap: 7px; padding: 0.45rem 0.9rem; border-radius: 8px; text-decoration: none; font-size: 0.82rem; font-weight: 700; border: 1px solid {{ $isActive ? $tabMeta['color'] : '#CBD5E1' }}; background: {{ $isActive ? $tabMeta['bg'] : '#FFFFFF' }}; color: {{ $isActive ? $tabMeta['color'] : '#475569' }}; transition: all 0.15s;">
+                <span>{{ $tabMeta['label'] }}</span>
+                <span style="display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; font-size: 0.72rem; font-family: ui-monospace, monospace; background: {{ $isActive ? $tabMeta['color'] : '#F1F5F9' }}; color: {{ $isActive ? '#FFFFFF' : '#334155' }};">
+                    {{ number_format($tabMeta['count']) }}
+                </span>
+            </a>
+        @endforeach
+        @php $isPayPendingTab = request('payment_status') === 'pending_all'; @endphp
+        <a href="{{ route('admin.bookings.index', ['payment_status' => 'pending_all']) }}"
+           style="display: inline-flex; align-items: center; gap: 7px; padding: 0.45rem 0.9rem; border-radius: 8px; text-decoration: none; font-size: 0.82rem; font-weight: 700; border: 1px solid {{ $isPayPendingTab ? '#D97706' : '#CBD5E1' }}; background: {{ $isPayPendingTab ? '#FFFBEB' : '#FFFFFF' }}; color: {{ $isPayPendingTab ? '#B45309' : '#475569' }};">
+            <span>Payment Pending</span>
+            <span style="display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; font-size: 0.72rem; font-family: ui-monospace, monospace; background: {{ $isPayPendingTab ? '#D97706' : '#FEF3C7' }}; color: {{ $isPayPendingTab ? '#FFFFFF' : '#92400E' }};">
+                {{ number_format($tabCounts['payment_pending'] ?? 0) }}
+            </span>
+        </a>
+    </div>
+    <div style="font-size: 0.75rem; color: #64748B; font-weight: 600;">
+        IST Server Time: <strong style="color: #0F172A; font-family: ui-monospace, monospace;">{{ now('Asia/Kolkata')->format('d M Y, h:i A') }} IST</strong>
+    </div>
+</div>
+
 <!-- Filters Bar -->
 <div class="card mb-4" style="padding: 1rem 1.25rem;">
     <form method="GET" action="{{ route('admin.bookings.index') }}" class="grid grid-4 gap-3 align-end">
+        <input type="hidden" name="tab" value="{{ $currentTab }}">
         <div>
             <label class="form-label" style="font-size: 0.775rem;">Search Passenger / Route / ID</label>
             <input type="text" name="search" class="form-control form-control-sm" placeholder="Search ID, passenger name, phone..." value="{{ request('search') }}">
@@ -51,7 +90,7 @@
             <label class="form-label" style="font-size: 0.775rem;">Booking Status</label>
             <select name="status" class="form-select form-select-sm">
                 <option value="">-- All Statuses --</option>
-                @foreach(['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned', 'Trip Started', 'On The Way', 'Completed', 'Cancelled'] as $st)
+                @foreach([\App\Models\Booking::STATUS_UPCOMING, \App\Models\Booking::STATUS_RUNNING, \App\Models\Booking::STATUS_COMPLETED, \App\Models\Booking::STATUS_CANCELLED] as $st)
                     <option value="{{ $st }}" {{ request('status') === $st ? 'selected' : '' }}>{{ $st }}</option>
                 @endforeach
             </select>
@@ -61,7 +100,8 @@
             <label class="form-label" style="font-size: 0.775rem;">Payment Status</label>
             <select name="payment_status" class="form-select form-select-sm">
                 <option value="">-- All Payment Statuses --</option>
-                @foreach(['Pending', 'Partial', 'Paid', 'Refunded'] as $pst)
+                <option value="pending_all" {{ request('payment_status') === 'pending_all' ? 'selected' : '' }}>All Pending Payments</option>
+                @foreach(\App\Models\Booking::PAYMENT_STATUSES as $pst)
                     <option value="{{ $pst }}" {{ request('payment_status') === $pst ? 'selected' : '' }}>{{ $pst }}</option>
                 @endforeach
             </select>
@@ -69,7 +109,7 @@
 
         <div class="d-flex gap-2">
             <button type="submit" class="btn btn-dark btn-sm flex-1">Apply Filters</button>
-            @if(request()->hasAny(['search', 'status', 'payment_status', 'trip_type']))
+            @if(request()->hasAny(['search', 'status', 'payment_status', 'trip_type', 'tab', 'filter', 'date']))
                 <a href="{{ route('admin.bookings.index') }}" class="btn btn-outline btn-sm">Reset</a>
             @endif
         </div>
@@ -124,18 +164,18 @@
                 <tr>
                     <th style="min-width: 85px; text-align: center;">Actions</th>
                     <th style="min-width: 105px;">Booking ID</th>
-                    <th style="min-width: 130px;">Passenger</th>
-                    <th style="min-width: 100px;">Mobile</th>
+                    <th style="min-width: 130px;">Customer Name</th>
+                    <th style="min-width: 135px;">Contact Number</th>
                     <th style="min-width: 120px;">Pickup Point</th>
                     <th style="min-width: 120px;">Destination</th>
-                    <th style="min-width: 95px;">Date</th>
-                    <th style="min-width: 75px;">Time</th>
-                    <th style="min-width: 120px;">Fleet Vehicle</th>
+                    <th style="min-width: 95px;">Travel Date</th>
+                    <th style="min-width: 85px;">Pickup Time</th>
+                    <th style="min-width: 120px;">Vehicle</th>
                     <th style="min-width: 120px;">Chauffeur</th>
-                    <th style="min-width: 85px; text-align: right;">Total (₹)</th>
-                    <th style="min-width: 80px; text-align: right;">Paid (₹)</th>
-                    <th style="min-width: 85px; text-align: right;">Balance (₹)</th>
-                    <th style="min-width: 80px; text-align: center;">Pay Status</th>
+                    <th style="min-width: 90px; text-align: right;">Total Amount</th>
+                    <th style="min-width: 95px; text-align: right;">Amount Received</th>
+                    <th style="min-width: 95px; text-align: right;">Balance Amount</th>
+                    <th style="min-width: 105px; text-align: center;">Payment Status</th>
                     <th style="min-width: 100px; text-align: center;">Booking Status</th>
                     <th style="min-width: 90px;">Created</th>
                 </tr>
@@ -143,7 +183,10 @@
             <tbody>
                 @forelse($bookings as $booking)
                     @php
-                        $canAssign = !in_array($booking->booking_status, ['Completed', 'Cancelled']);
+                        $canAssign = ! $booking->isCompleted() && ! $booking->isCancelled();
+                        $rawPhone = $booking->customer->phone ?? '';
+                        $waDigits = \App\Support\PhoneHelper::toWhatsappNumber($rawPhone);
+                        $waMessage = rawurlencode("Hello " . ($booking->customer->name ?? 'Guest') . ", regarding your Vaishnavi Tours booking #{$booking->booking_id} (" . $booking->pickup_location . " -> " . $booking->destination . ").");
                     @endphp
                     <tr>
                         <!-- First Column: Action Dropdown Menu -->
@@ -157,18 +200,38 @@
                                     <a href="{{ route('admin.bookings.show', $booking->id) }}" class="dropdown-item">
                                         View Details
                                     </a>
+
+                                    @if($rawPhone)
+                                        <a href="tel:{{ $rawPhone }}" class="dropdown-item">
+                                            Call Customer
+                                        </a>
+                                    @endif
+
+                                    @if($waDigits)
+                                        <a href="https://wa.me/{{ $waDigits }}?text={{ $waMessage }}" target="_blank" rel="noopener" class="dropdown-item" style="color: #059669;">
+                                            WhatsApp Customer
+                                        </a>
+                                    @endif
+
+                                    @if(! $booking->isCompleted() && ! $booking->isCancelled())
+                                        <button type="button" class="dropdown-item" onclick="openModal('markDroppedModal{{ $booking->id }}'); closeAllBookingDropdowns();" style="color: #047857; font-weight: 700;">
+                                            Mark as Dropped
+                                        </button>
+                                    @endif
+
+                                    <button type="button" class="dropdown-item" onclick="openModal('paymentDetailsModal{{ $booking->id }}'); closeAllBookingDropdowns();">
+                                        View Payment Details
+                                    </button>
+
+                                    @if($booking->balance_amount > 0 && ! $booking->isCancelled())
+                                        <button type="button" class="dropdown-item" onclick="openModal('paymentModal{{ $booking->id }}'); closeAllBookingDropdowns();" style="color: #059669;">
+                                            Record Payment
+                                        </button>
+                                    @endif
+
                                     <a href="{{ route('admin.bookings.edit', $booking->id) }}" class="dropdown-item">
                                         Edit Booking
                                     </a>
-
-                                    @if($booking->booking_status === 'Pending')
-                                        <form action="{{ route('admin.bookings.confirm', $booking->id) }}" method="POST" style="margin: 0;">
-                                            @csrf
-                                            <button type="submit" class="dropdown-item" style="color: #059669; font-weight: 600;">
-                                                Confirm Booking
-                                            </button>
-                                        </form>
-                                    @endif
 
                                     @if($canAssign)
                                         <button type="button" class="dropdown-item" onclick="openAssignModal('{{ $booking->id }}', 'vehicle'); closeAllBookingDropdowns();">
@@ -180,13 +243,7 @@
                                         Update Fare (₹)
                                     </button>
 
-                                    @if($booking->balance_amount > 0)
-                                        <button type="button" class="dropdown-item" onclick="openModal('paymentModal{{ $booking->id }}'); closeAllBookingDropdowns();" style="color: #059669;">
-                                            Record Payment
-                                        </button>
-                                    @endif
-
-                                    @if(!in_array($booking->booking_status, ['Completed', 'Cancelled']))
+                                    @if($canAssign)
                                         <button type="button" class="dropdown-item" onclick="openModal('statusModal{{ $booking->id }}'); closeAllBookingDropdowns();">
                                             Update Status
                                         </button>
@@ -196,7 +253,7 @@
                                         Print Tax Invoice
                                     </a>
 
-                                    @if(!in_array($booking->booking_status, ['Completed', 'Cancelled']))
+                                    @if($canAssign)
                                         <div class="dropdown-divider"></div>
                                         <button type="button" class="dropdown-item" onclick="openModal('cancelModal{{ $booking->id }}'); closeAllBookingDropdowns();" style="color: #DC2626;">
                                             Cancel Booking
@@ -211,7 +268,7 @@
                             <a href="{{ route('admin.bookings.show', $booking->id) }}" style="font-weight: 700; color: #2563EB; font-family: ui-monospace, monospace; text-decoration: none;">
                                 {{ $booking->booking_id }}
                             </a>
-                            @if($booking->cancellation_status === 'Requested' && $booking->booking_status !== 'Cancelled')
+                            @if($booking->cancellation_status === 'Requested' && ! $booking->isCancelled())
                                 <span class="excel-badge excel-badge-danger" style="margin-left: 3px;">
                                     Cancel Req
                                 </span>
@@ -225,9 +282,23 @@
                             </div>
                         </td>
 
-                        <!-- Mobile -->
+                        <!-- Contact Number with Quick Call / WhatsApp -->
                         <td style="font-family: ui-monospace, monospace; color: #475569;">
-                            {{ $booking->customer->phone ?? 'N/A' }}
+                            @if($rawPhone)
+                                <div style="display: flex; align-items: center; gap: 5px; white-space: nowrap;">
+                                    <span>{{ $rawPhone }}</span>
+                                    <a href="tel:{{ $rawPhone }}" title="Call Customer" style="color: #2563EB; display: inline-flex; align-items: center;">
+                                        <x-icon name="phone" :size="12" />
+                                    </a>
+                                    @if($waDigits)
+                                        <a href="https://wa.me/{{ $waDigits }}?text={{ $waMessage }}" target="_blank" rel="noopener" title="WhatsApp Customer" style="color: #059669; display: inline-flex; align-items: center;">
+                                            <x-icon name="message-circle" :size="12" />
+                                        </a>
+                                    @endif
+                                </div>
+                            @else
+                                N/A
+                            @endif
                         </td>
 
                         <!-- Pickup -->
@@ -317,7 +388,15 @@
 
                         <!-- Payment Status -->
                         <td style="text-align: center;">
-                            <span class="excel-badge {{ $booking->payment_status === 'Paid' ? 'excel-badge-success' : ($booking->payment_status === 'Partial' ? 'excel-badge-warning' : 'excel-badge-secondary') }}">
+                            @php
+                                $payBadgeClass = match($booking->payment_status) {
+                                    'Fully Paid', 'Paid' => 'excel-badge-success',
+                                    'Advance Paid', 'Partially Paid', 'Partial' => 'excel-badge-warning',
+                                    'Refund Pending' => 'excel-badge-danger',
+                                    default => 'excel-badge-secondary',
+                                };
+                            @endphp
+                            <span class="excel-badge {{ $payBadgeClass }}" onclick="openModal('paymentDetailsModal{{ $booking->id }}')" style="cursor: pointer;" title="Click to view payment breakdown">
                                 {{ $booking->payment_status }}
                             </span>
                         </td>
@@ -325,10 +404,10 @@
                         <!-- Booking Status -->
                         <td style="text-align: center;">
                             <span class="excel-badge 
-                                {{ $booking->booking_status === 'Completed' ? 'excel-badge-success' : '' }}
-                                {{ in_array($booking->booking_status, ['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned']) ? 'excel-badge-primary' : '' }}
-                                {{ in_array($booking->booking_status, ['Trip Started', 'On The Way']) ? 'excel-badge-warning' : '' }}
-                                {{ $booking->booking_status === 'Cancelled' ? 'excel-badge-danger' : '' }}
+                                {{ $booking->isCompleted() ? 'excel-badge-success' : '' }}
+                                {{ $booking->isUpcoming() ? 'excel-badge-primary' : '' }}
+                                {{ $booking->isRunning() ? 'excel-badge-warning' : '' }}
+                                {{ $booking->isCancelled() ? 'excel-badge-danger' : '' }}
                             ">
                                 {{ $booking->booking_status }}
                             </span>
@@ -625,6 +704,86 @@
                     <button type="submit" class="btn btn-dark btn-sm">Save Amounts</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Modal: Mark as Dropped Confirmation -->
+    <div id="markDroppedModal{{ $booking->id }}" class="custom-modal" style="display: none;">
+        <div class="custom-modal-content" style="max-width: 480px;">
+            <div class="d-flex justify-between align-center mb-3 pb-2" style="border-bottom: 1px solid #E2E8F0;">
+                <h3 style="font-size: 1.05rem; font-weight: 800; margin: 0; color: #065F46;">Mark Customer Dropped - {{ $booking->booking_id }}</h3>
+                <button type="button" onclick="closeModal('markDroppedModal{{ $booking->id }}')" style="background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--slate-400);">&times;</button>
+            </div>
+            <div style="background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; border-radius: 8px; padding: 0.85rem 1rem; margin-bottom: 1rem; font-size: 0.9rem; font-weight: 700;">
+                Has the customer been successfully dropped?
+            </div>
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1rem; font-size: 0.82rem;">
+                <div>Total Amount: <strong>₹{{ number_format($booking->total_amount, 2) }}</strong></div>
+                <div>Amount Received: <strong style="color: #059669;">₹{{ number_format($booking->paid_amount, 2) }}</strong></div>
+                <div>Outstanding Balance: <strong style="color: {{ $booking->balance_amount > 0 ? '#DC2626' : '#059669' }};">₹{{ number_format($booking->balance_amount, 2) }}</strong> ({{ $booking->payment_status }})</div>
+                @if($booking->balance_amount > 0)
+                    <div style="margin-top: 4px; color: #B45309; font-weight: 600;">
+                        Note: Trip will be marked Completed with {{ $booking->payment_status }} / Payment Pending flag.
+                    </div>
+                @endif
+            </div>
+            <form action="{{ route('admin.bookings.mark-dropped', $booking->id) }}" method="POST">
+                @csrf
+                <div class="form-group mb-3">
+                    <label class="form-label">Actual Drop Date &amp; Time (IST)</label>
+                    <input type="datetime-local" name="dropped_at" class="form-control" value="{{ now('Asia/Kolkata')->format('Y-m-d\TH:i') }}">
+                </div>
+                <div class="form-group mb-3">
+                    <label class="form-label">Drop Remarks (Optional)</label>
+                    <input type="text" name="remarks" class="form-control" placeholder="e.g. Customer dropped safely at destination.">
+                </div>
+                <div class="d-flex justify-end gap-2">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="closeModal('markDroppedModal{{ $booking->id }}')">No, Cancel</button>
+                    <button type="submit" class="btn btn-success btn-sm">Yes, Mark Dropped &amp; Complete</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: View Payment Details -->
+    <div id="paymentDetailsModal{{ $booking->id }}" class="custom-modal" style="display: none;">
+        <div class="custom-modal-content" style="max-width: 520px;">
+            <div class="d-flex justify-between align-center mb-3 pb-2" style="border-bottom: 1px solid #E2E8F0;">
+                <h3 style="font-size: 1.05rem; font-weight: 800; margin: 0;">Payment Breakdown - {{ $booking->booking_id }}</h3>
+                <button type="button" onclick="closeModal('paymentDetailsModal{{ $booking->id }}')" style="background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--slate-400);">&times;</button>
+            </div>
+            <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 0.9rem; margin-bottom: 1rem; font-size: 0.85rem;">
+                <div class="d-flex justify-between mb-1"><span>Total Booking Amount:</span><strong>₹{{ number_format($booking->total_amount, 2) }}</strong></div>
+                <div class="d-flex justify-between mb-1"><span>Advance Payment:</span><strong>₹{{ number_format($booking->advance_amount ?? 0, 2) }}</strong></div>
+                <div class="d-flex justify-between mb-1"><span>Additional Payments:</span><strong>₹{{ number_format($booking->additional_payments_amount, 2) }}</strong></div>
+                <div class="d-flex justify-between mb-1"><span>Total Amount Received:</span><strong style="color: #059669;">₹{{ number_format($booking->paid_amount, 2) }}</strong></div>
+                <hr style="margin: 0.5rem 0; border-color: #E2E8F0;">
+                <div class="d-flex justify-between">
+                    <span><strong>Outstanding Balance:</strong></span>
+                    <strong style="color: {{ $booking->balance_amount > 0 ? '#DC2626' : '#059669' }};">₹{{ number_format($booking->balance_amount, 2) }} ({{ $booking->payment_status }})</strong>
+                </div>
+            </div>
+            @if($booking->payments->isNotEmpty())
+                <div style="font-size: 0.78rem; max-height: 180px; overflow-y: auto; border: 1px solid #E2E8F0; border-radius: 6px;">
+                    @foreach($booking->payments->sortByDesc('id') as $pmt)
+                        <div class="d-flex justify-between align-center" style="padding: 0.45rem 0.7rem; border-bottom: 1px solid #F1F5F9;">
+                            <div>
+                                <strong>₹{{ number_format($pmt->amount, 2) }}</strong> &bull; {{ $pmt->payment_method }}
+                                <div style="color: #64748B; font-size: 0.72rem;">{{ $pmt->created_at?->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }} IST</div>
+                            </div>
+                            <span class="excel-badge excel-badge-success">{{ $pmt->status }}</span>
+                        </div>
+                    @endforeach
+                </div>
+            @else
+                <div style="font-size: 0.8rem; color: #64748B; text-align: center; padding: 0.5rem;">No individual payment transactions logged yet.</div>
+            @endif
+            <div class="d-flex justify-end gap-2 mt-3">
+                <a href="{{ route('admin.bookings.show', $booking->id) }}" class="btn btn-outline btn-sm">Full Details</a>
+                @if($booking->balance_amount > 0 && ! $booking->isCancelled())
+                    <button type="button" class="btn btn-success btn-sm" onclick="closeModal('paymentDetailsModal{{ $booking->id }}'); openModal('paymentModal{{ $booking->id }}');">Record Payment</button>
+                @endif
+            </div>
         </div>
     </div>
 

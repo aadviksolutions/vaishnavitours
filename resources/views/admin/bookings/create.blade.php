@@ -895,8 +895,8 @@
                 <div class="form-group mb-3">
                     <label for="booking_status" class="form-label">Initial Booking Status *</label>
                     <select name="booking_status" id="booking_status" class="form-select" required>
-                        @foreach(['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned'] as $st)
-                            <option value="{{ $st }}" {{ old('booking_status', 'Confirmed') == $st ? 'selected' : '' }}>{{ $st }}</option>
+                        @foreach(['Upcoming', 'Running'] as $st)
+                            <option value="{{ $st }}" {{ old('booking_status', 'Upcoming') == $st ? 'selected' : '' }}>{{ $st }}</option>
                         @endforeach
                     </select>
                 </div>
@@ -921,8 +921,8 @@
                 <div class="form-group mb-4">
                     <label for="payment_status" class="form-label">Payment Status *</label>
                     <select name="payment_status" id="payment_status" class="form-select" required>
-                        @foreach(['Pending', 'Partial', 'Paid'] as $pst)
-                            <option value="{{ $pst }}" {{ old('payment_status', 'Partial') == $pst ? 'selected' : '' }}>{{ $pst }}</option>
+                        @foreach(['Unpaid', 'Advance Paid', 'Partially Paid', 'Fully Paid'] as $pst)
+                            <option value="{{ $pst }}" {{ old('payment_status', 'Advance Paid') == $pst ? 'selected' : '' }}>{{ $pst }}</option>
                         @endforeach
                     </select>
                 </div>

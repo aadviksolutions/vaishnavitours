@@ -71,28 +71,30 @@ class PublicPaymentController extends Controller
             'paid_at' => now(),
         ]);
 
-        // Update booking totals
+        // Update booking totals without altering Running/Completed trip status
+        $wasZeroPaid = (float) $booking->paid_amount <= 0;
         $newPaid = round((float) $booking->paid_amount + $amount, 2);
-        $newBalance = max(0, round((float) $booking->total_amount - $newPaid, 2));
-        $newPaymentStatus = ($newBalance <= 0) ? 'Paid' : 'Partial';
-        $newBookingStatus = ($booking->booking_status === 'Pending') ? 'Confirmed' : $booking->booking_status;
+        if ($wasZeroPaid && $newPaid < (float) $booking->total_amount && (float) ($booking->advance_amount ?? 0) <= 0) {
+            $booking->advance_amount = $amount;
+        }
+        $booking->paid_amount = $newPaid;
+        if ($booking->booking_status === 'Pending') {
+            $booking->booking_status = Booking::STATUS_UPCOMING;
+            $booking->confirmed_at = $booking->confirmed_at ?? now('Asia/Kolkata');
+        }
+        $booking->recalculateFinancials();
+        $booking->save();
 
-        $booking->update([
-            'paid_amount' => $newPaid,
-            'balance_amount' => $newBalance,
-            'payment_status' => $newPaymentStatus,
-            'booking_status' => $newBookingStatus,
-        ]);
-
-        BookingStatusHistory::create([
-            'booking_id' => $booking->id,
-            'changed_by' => Auth::id(),
-            'old_status' => $booking->booking_status,
-            'new_status' => $newBookingStatus,
-            'remarks' => "Customer paid ₹" . number_format($amount, 2) . " via PNB UPI (Ref/UTR: {$refNo}).",
-            'comment' => "Customer paid ₹" . number_format($amount, 2) . " via PNB UPI (Ref/UTR: {$refNo}).",
-            'created_at' => now(),
-        ]);
+        app(\App\Services\BookingLifecycleService::class)->recordActivity(
+            $booking,
+            'payment_received',
+            $booking->booking_status,
+            $booking->booking_status,
+            'Customer paid ₹'.number_format($amount, 2)." via PNB UPI (Ref/UTR: {$refNo}). Payment Status: {$booking->payment_status}.",
+            'gateway',
+            Auth::user(),
+            ['amount' => $amount, 'payment_status' => $booking->payment_status]
+        );
 
         try {
             $paymentService->syncInvoice($booking);

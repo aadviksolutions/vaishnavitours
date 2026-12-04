@@ -12,34 +12,39 @@ use App\Models\Notification;
 use App\Models\Payment;
 use App\Models\Trip;
 use App\Models\Vehicle;
+use App\Services\BookingLifecycleService;
 
 class AdminDashboardController extends Controller
 {
-    public function index()
+    public function index(BookingLifecycleService $lifecycleService)
     {
-        $today = now()->toDateString();
+        // Fail-safe automation catch-up: guarantee overdue Upcoming bookings are Running before computing KPIs
+        $lifecycleService->processDueBookings();
 
-        // 11 Specific Dashboard Summary Cards required by specification:
+        $today = now('Asia/Kolkata')->toDateString();
+
+        // Core Booking Lifecycle Summary Cards (Real-time DB counts)
+        $totalBookingsCount = Booking::count();
+        $upcomingBookings = Booking::whereIn('booking_status', [Booking::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned'])->count();
+        $runningBookingsCount = Booking::whereIn('booking_status', [Booking::STATUS_RUNNING, 'Trip Started', 'On The Way'])->count();
+        $completedTrips = Booking::where('booking_status', Booking::STATUS_COMPLETED)->count();
+        $cancelledBookingsCount = Booking::where('booking_status', Booking::STATUS_CANCELLED)->count();
+        $paymentPendingCount = Booking::paymentPending()->count();
+        $pendingPayments = (float) Booking::where('booking_status', '!=', Booking::STATUS_CANCELLED)->sum('balance_amount');
+
         $todaysBookings = Booking::whereDate('travel_date', $today)->count();
-        $upcomingBookings = Booking::where('travel_date', '>', $today)
-            ->whereNotIn('booking_status', ['Completed', 'Cancelled'])
-            ->count();
         $pendingEnquiries = Enquiry::whereIn('status', ['New', 'Contacted'])
             ->orWhereNull('status')
             ->count();
         $unassignedBookings = Booking::where(function ($q) {
             $q->whereNull('driver_id')->orWhereNull('vehicle_id');
-        })->whereNotIn('booking_status', ['Completed', 'Cancelled'])->count();
+        })->whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED])->count();
         $availableVehicles = Vehicle::where('status', 'Available')->count();
         $availableDrivers = Driver::where('status', 'Available')->count();
-        $ongoingTrips = Trip::where('journey_status', 'Ongoing')
-            ->orWhere('status', 'Trip Started')
-            ->count();
+        $ongoingTrips = $runningBookingsCount;
         $incompleteTrips = Trip::where('trip_status', 'Open')
             ->whereHas('booking', fn ($b) => $b->where('balance_amount', '>', 0))
             ->count();
-        $completedTrips = Booking::where('booking_status', 'Completed')->count();
-        $pendingPayments = (float) Booking::where('booking_status', '!=', 'Cancelled')->sum('balance_amount');
         $outstandingExpenses = (float) Expense::sum('amount');
         $gstInvoicesCount = Invoice::count();
 
@@ -197,8 +202,12 @@ class AdminDashboardController extends Controller
         return view('admin.dashboard', compact(
             'summaryCards',
             'quickActions',
+            'totalBookingsCount',
             'todaysBookings',
             'upcomingBookings',
+            'runningBookingsCount',
+            'cancelledBookingsCount',
+            'paymentPendingCount',
             'pendingEnquiries',
             'unassignedBookings',
             'availableVehicles',

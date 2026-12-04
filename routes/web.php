@@ -155,6 +155,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/bookings/{booking}/amount', [AdminBookingController::class, 'updateAmount'])->name('bookings.amount');
     Route::post('/bookings/{booking}/payment', [AdminBookingController::class, 'updatePayment'])->name('bookings.payment');
     Route::post('/bookings/{booking}/status', [AdminBookingController::class, 'updateStatus'])->name('bookings.status');
+    Route::post('/bookings/{booking}/mark-dropped', [AdminBookingController::class, 'markDropped'])->name('bookings.mark-dropped');
     Route::post('/bookings/{booking}/complete', [AdminBookingController::class, 'completeTrip'])->name('bookings.complete');
     Route::post('/bookings/{booking}/cancel', [AdminBookingController::class, 'cancel'])->name('bookings.cancel');
     Route::post('/bookings/{booking}/recalculate-route', [AdminBookingController::class, 'recalculateRoute'])->name('bookings.recalculate-route');

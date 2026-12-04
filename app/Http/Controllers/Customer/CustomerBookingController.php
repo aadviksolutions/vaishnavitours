@@ -6,14 +6,17 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\BookingStatusHistory;
 use App\Models\Notification;
+use App\Services\BookingLifecycleService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 
 class CustomerBookingController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, BookingLifecycleService $lifecycleService)
     {
+        $lifecycleService->processDueBookings();
+
         $query = Booking::with(['vehicle', 'driver', 'trip', 'invoice'])
             ->where('customer_id', Auth::id());
 
@@ -21,11 +24,11 @@ class CustomerBookingController extends Controller
         $filter = $request->get('filter', 'all');
 
         if ($filter === 'upcoming') {
-            $query->whereIn('booking_status', ['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned', 'Trip Started', 'On The Way']);
+            $query->whereIn('booking_status', [Booking::STATUS_UPCOMING, Booking::STATUS_RUNNING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned', 'Trip Started', 'On The Way']);
         } elseif ($filter === 'completed') {
-            $query->where('booking_status', 'Completed');
+            $query->where('booking_status', Booking::STATUS_COMPLETED);
         } elseif ($filter === 'cancelled') {
-            $query->where('booking_status', 'Cancelled');
+            $query->where('booking_status', Booking::STATUS_CANCELLED);
         } elseif ($request->filled('status')) {
             $query->where('booking_status', $request->status);
         }
@@ -57,7 +60,7 @@ class CustomerBookingController extends Controller
     {
         Gate::authorize('cancel', $booking);
 
-        if (in_array($booking->booking_status, ['Trip Started', 'On The Way', 'Completed', 'Cancelled'])) {
+        if ($booking->isRunning() || $booking->isCompleted() || $booking->isCancelled()) {
             return back()->with('error', 'This booking cannot be cancelled because it is already '.strtolower($booking->booking_status).'.');
         }
 
@@ -72,7 +75,9 @@ class CustomerBookingController extends Controller
 
         BookingStatusHistory::create([
             'booking_id' => $booking->id,
+            'event_type' => 'cancellation_requested',
             'changed_by' => Auth::id(),
+            'source' => 'customer',
             'old_status' => $booking->booking_status,
             'new_status' => $booking->booking_status,
             'remarks' => 'Cancellation requested by customer. Reason: '.$request->cancellation_reason,

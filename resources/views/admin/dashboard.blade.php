@@ -348,8 +348,80 @@
 
 <!-- Section 8: 11 Functional KPI Cards in 4-Column Responsive Grid -->
 <div class="kpi-matrix">
-    <!-- 1. Today's Bookings -->
-    <a href="{{ route('admin.bookings.index', ['date' => now()->toDateString()]) }}" class="kpi-card">
+    <!-- 1. Total Bookings -->
+    <a href="{{ route('admin.bookings.index', ['tab' => 'all']) }}" class="kpi-card">
+        <div class="kpi-top">
+            <span class="kpi-label">Total Bookings</span>
+            <div class="kpi-icon-box" style="background: #EFF6FF; color: #2563EB;">
+                <x-icon name="layers" :size="16" />
+            </div>
+        </div>
+        <div class="kpi-value">{{ number_format($totalBookingsCount) }}</div>
+        <div class="kpi-sub">All bookings across portals</div>
+    </a>
+
+    <!-- 2. Upcoming Bookings -->
+    <a href="{{ route('admin.bookings.index', ['tab' => 'upcoming']) }}" class="kpi-card">
+        <div class="kpi-top">
+            <span class="kpi-label">Upcoming Bookings</span>
+            <div class="kpi-icon-box" style="background: #EEF2FF; color: #4F46E5;">
+                <x-icon name="clock" :size="16" />
+            </div>
+        </div>
+        <div class="kpi-value" style="color: #4F46E5;">{{ number_format($upcomingBookings) }}</div>
+        <div class="kpi-sub">Confirmed &amp; scheduled</div>
+    </a>
+
+    <!-- 3. Running Bookings -->
+    <a href="{{ route('admin.bookings.index', ['tab' => 'running']) }}" class="kpi-card" style="border-left: 3px solid #7C3AED;">
+        <div class="kpi-top">
+            <span class="kpi-label" style="color: #6D28D9;">Running Bookings</span>
+            <div class="kpi-icon-box" style="background: #FAF5FF; color: #7C3AED;">
+                <x-icon name="navigation" :size="16" />
+            </div>
+        </div>
+        <div class="kpi-value" style="color: #7C3AED;">{{ number_format($runningBookingsCount) }}</div>
+        <div class="kpi-sub" style="color: #6D28D9;">Active / on road (IST live)</div>
+    </a>
+
+    <!-- 4. Completed Bookings -->
+    <a href="{{ route('admin.bookings.index', ['tab' => 'completed']) }}" class="kpi-card" style="border-left: 3px solid #059669;">
+        <div class="kpi-top">
+            <span class="kpi-label" style="color: #065F46;">Completed Bookings</span>
+            <div class="kpi-icon-box" style="background: #ECFDF5; color: #059669;">
+                <x-icon name="check-circle" :size="16" />
+            </div>
+        </div>
+        <div class="kpi-value" style="color: #059669;">{{ number_format($completedTrips) }}</div>
+        <div class="kpi-sub" style="color: #047857;">Customer dropped &amp; fulfilled</div>
+    </a>
+
+    <!-- 5. Cancelled Bookings -->
+    <a href="{{ route('admin.bookings.index', ['tab' => 'cancelled']) }}" class="kpi-card">
+        <div class="kpi-top">
+            <span class="kpi-label">Cancelled Bookings</span>
+            <div class="kpi-icon-box" style="background: #FEF2F2; color: #DC2626;">
+                <x-icon name="x-circle" :size="16" />
+            </div>
+        </div>
+        <div class="kpi-value" style="color: #DC2626;">{{ number_format($cancelledBookingsCount) }}</div>
+        <div class="kpi-sub">Cancelled trips</div>
+    </a>
+
+    <!-- 6. Payment Pending -->
+    <a href="{{ route('admin.bookings.index', ['payment_status' => 'pending_all']) }}" class="kpi-card {{ $paymentPendingCount > 0 ? 'warning-attention' : '' }}">
+        <div class="kpi-top">
+            <span class="kpi-label">Payment Pending</span>
+            <div class="kpi-icon-box" style="background: #FEF2F2; color: #DC2626;">
+                <x-icon name="credit-card" :size="16" />
+            </div>
+        </div>
+        <div class="kpi-value">{{ number_format($paymentPendingCount) }}</div>
+        <div class="kpi-sub">₹{{ number_format($pendingPayments, 2) }} uncollected balance</div>
+    </a>
+
+    <!-- 7. Today's Bookings -->
+    <a href="{{ route('admin.bookings.index', ['date' => now('Asia/Kolkata')->toDateString()]) }}" class="kpi-card">
         <div class="kpi-top">
             <span class="kpi-label">Today's Bookings</span>
             <div class="kpi-icon-box" style="background: #EFF6FF; color: #2563EB;">
@@ -357,22 +429,10 @@
             </div>
         </div>
         <div class="kpi-value">{{ number_format($todaysBookings) }}</div>
-        <div class="kpi-sub">Scheduled for today</div>
+        <div class="kpi-sub">Scheduled for today (IST)</div>
     </a>
 
-    <!-- 2. Upcoming Bookings -->
-    <a href="{{ route('admin.bookings.index', ['filter' => 'upcoming']) }}" class="kpi-card">
-        <div class="kpi-top">
-            <span class="kpi-label">Upcoming Bookings</span>
-            <div class="kpi-icon-box" style="background: #EEF2FF; color: #4F46E5;">
-                <x-icon name="clock" :size="16" />
-            </div>
-        </div>
-        <div class="kpi-value">{{ number_format($upcomingBookings) }}</div>
-        <div class="kpi-sub">Future reserved trips</div>
-    </a>
-
-    <!-- 3. Pending Enquiries -->
+    <!-- 8. Pending Enquiries -->
     <a href="{{ route('admin.enquiries.index', ['status' => 'New']) }}" class="kpi-card {{ $pendingEnquiries > 0 ? 'warning-attention' : '' }}">
         <div class="kpi-top">
             <span class="kpi-label">Pending Enquiries</span>
@@ -384,7 +444,7 @@
         <div class="kpi-sub">Awaiting quote/contact</div>
     </a>
 
-    <!-- 4. Unassigned Bookings (Semantic Rose if > 0) -->
+    <!-- 9. Unassigned Bookings (Semantic Rose if > 0) -->
     <a href="{{ route('admin.bookings.index', ['filter' => 'unassigned']) }}" class="kpi-card {{ $unassignedBookings > 0 ? 'urgent-attention' : '' }}">
         <div class="kpi-top">
             <span class="kpi-label">Unassigned Bookings</span>
@@ -396,7 +456,7 @@
         <div class="kpi-sub">Needs vehicle or driver</div>
     </a>
 
-    <!-- 5. Available Vehicles -->
+    <!-- 10. Available Vehicles -->
     <a href="{{ route('admin.vehicles.index', ['status' => 'Available']) }}" class="kpi-card">
         <div class="kpi-top">
             <span class="kpi-label">Available Vehicles</span>
@@ -408,7 +468,7 @@
         <div class="kpi-sub">Ready for dispatch</div>
     </a>
 
-    <!-- 6. Available Drivers -->
+    <!-- 11. Available Drivers -->
     <a href="{{ route('admin.drivers.index', ['filter' => 'unassigned']) }}" class="kpi-card">
         <div class="kpi-top">
             <span class="kpi-label">Available Drivers</span>
@@ -417,58 +477,10 @@
             </div>
         </div>
         <div class="kpi-value">{{ number_format($availableDrivers) }}</div>
-        <div class="kpi-sub">Unassigned & active</div>
+        <div class="kpi-sub">Unassigned &amp; active</div>
     </a>
 
-    <!-- 7. Ongoing Trips -->
-    <a href="{{ route('admin.trips.index', ['status' => 'Trip Started']) }}" class="kpi-card">
-        <div class="kpi-top">
-            <span class="kpi-label">Ongoing Trips</span>
-            <div class="kpi-icon-box" style="background: #FAF5FF; color: #7C3AED;">
-                <x-icon name="navigation" :size="16" />
-            </div>
-        </div>
-        <div class="kpi-value">{{ number_format($ongoingTrips) }}</div>
-        <div class="kpi-sub">Currently on road</div>
-    </a>
-
-    <!-- 8. Incomplete Trips -->
-    <a href="{{ route('admin.trips.index', ['trip_status' => 'Open', 'payment_status' => 'pending_payment']) }}" class="kpi-card">
-        <div class="kpi-top">
-            <span class="kpi-label">Incomplete Trips</span>
-            <div class="kpi-icon-box" style="background: #FFF7ED; color: #C2410C;">
-                <x-icon name="pause-circle" :size="16" />
-            </div>
-        </div>
-        <div class="kpi-value">{{ number_format($incompleteTrips) }}</div>
-        <div class="kpi-sub">Open / pending payment</div>
-    </a>
-
-    <!-- 9. Pending Payments -->
-    <a href="{{ route('admin.bookings.index', ['payment_status' => 'Pending']) }}" class="kpi-card {{ $pendingPayments > 0 ? 'warning-attention' : '' }}">
-        <div class="kpi-top">
-            <span class="kpi-label">Pending Payments</span>
-            <div class="kpi-icon-box">
-                <x-icon name="credit-card" :size="16" />
-            </div>
-        </div>
-        <div class="kpi-value">₹{{ number_format($pendingPayments, 2) }}</div>
-        <div class="kpi-sub">Uncollected balance</div>
-    </a>
-
-    <!-- 10. Trip Expenses -->
-    <a href="{{ route('admin.expenses.index') }}" class="kpi-card">
-        <div class="kpi-top">
-            <span class="kpi-label">Trip Expenses</span>
-            <div class="kpi-icon-box" style="background: #F1F5F9; color: #475569;">
-                <x-icon name="dollar-sign" :size="16" />
-            </div>
-        </div>
-        <div class="kpi-value">₹{{ number_format($outstandingExpenses, 2) }}</div>
-        <div class="kpi-sub">Fuel, toll, parking recorded</div>
-    </a>
-
-    <!-- 11. GST Invoices -->
+    <!-- 12. GST Invoices & Expenses -->
     <a href="{{ route('admin.invoices.index') }}" class="kpi-card">
         <div class="kpi-top">
             <span class="kpi-label">GST Invoices</span>
@@ -477,19 +489,7 @@
             </div>
         </div>
         <div class="kpi-value">{{ number_format($gstInvoicesCount) }}</div>
-        <div class="kpi-sub">Compliant tax bills</div>
-    </a>
-
-    <!-- 12. Completed Trips -->
-    <a href="{{ route('admin.bookings.index', ['status' => 'Completed']) }}" class="kpi-card" style="border-left: 3px solid #059669;">
-        <div class="kpi-top">
-            <span class="kpi-label" style="color: #065F46;">Completed Trips</span>
-            <div class="kpi-icon-box" style="background: #ECFDF5; color: #059669;">
-                <x-icon name="check-circle" :size="16" />
-            </div>
-        </div>
-        <div class="kpi-value" style="color: #059669;">{{ number_format($completedTrips) }}</div>
-        <div class="kpi-sub" style="color: #047857;">Successfully fulfilled &amp; released</div>
+        <div class="kpi-sub">Expenses: ₹{{ number_format($outstandingExpenses, 0) }}</div>
     </a>
 </div>
 
@@ -678,10 +678,10 @@
                         <td>
                             @php
                                 $badgeStyle = match($b->booking_status) {
-                                    'Confirmed' => 'background: #EFF6FF; color: #1D4ED8;',
+                                    'Upcoming', 'Confirmed', 'Pending' => 'background: #EFF6FF; color: #1D4ED8;',
                                     'Vehicle Assigned', 'Driver Assigned' => 'background: #FEF3C7; color: #92400E;',
-                                    'Trip Started', 'On The Way' => 'background: #ECFDF5; color: #047857;',
-                                    'Completed' => 'background: #F1F5F9; color: #475569;',
+                                    'Running', 'Trip Started', 'On The Way' => 'background: #FAF5FF; color: #6D28D9;',
+                                    'Completed' => 'background: #ECFDF5; color: #047857;',
                                     default => 'background: #FEF2F2; color: #991B1B;'
                                 };
                             @endphp
@@ -691,10 +691,10 @@
                         </td>
                         <td style="text-align: right; white-space: nowrap;">
                             @if($b->booking_status !== 'Completed' && $b->booking_status !== 'Cancelled')
-                                <form action="{{ route('admin.bookings.complete', $b) }}" method="POST" style="display: inline-block; margin-right: 4px;" onsubmit="return confirm('Mark Trip #{{ $b->booking_id }} as COMPLETED and release assigned vehicle & driver to available?');">
+                                <form action="{{ route('admin.bookings.mark-dropped', $b) }}" method="POST" style="display: inline-block; margin-right: 4px;" onsubmit="return confirm('Has the customer been successfully dropped?');">
                                     @csrf
-                                    <button type="submit" class="action-btn-neutral" style="background: #ECFDF5; color: #047857 !important; border-color: #6EE7B7; font-size: 11px; padding: 2px 7px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;" title="Complete Trip & Free Vehicle/Driver">
-                                        <x-icon name="check" :size="11" /> Complete
+                                    <button type="submit" class="action-btn-neutral" style="background: #ECFDF5; color: #047857 !important; border-color: #6EE7B7; font-size: 11px; padding: 2px 7px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;" title="Mark Dropped & Complete">
+                                        <x-icon name="check" :size="11" /> Dropped
                                     </button>
                                 </form>
                             @endif
@@ -824,7 +824,7 @@
                         <option value="">-- Choose Trip to Complete --</option>
                         @foreach($activeTripsToComplete as $at)
                             <option value="{{ $at->id }}" 
-                                    data-url="{{ route('admin.bookings.complete', $at->id) }}"
+                                    data-url="{{ route('admin.bookings.mark-dropped', $at->id) }}"
                                     data-veh="{{ $at->vehicle ? $at->vehicle->name . ' (' . $at->vehicle->registration_number . ')' : 'No Vehicle' }}"
                                     data-drv="{{ $at->driver ? $at->driver->name . ' (' . $at->driver->mobile . ')' : 'No Driver' }}">
                                 #{{ $at->booking_id }} — {{ $at->customer?->name ?? 'Guest' }} ({{ $at->pickup_location }} &rarr; {{ $at->destination }}) [{{ $at->booking_status }}]
@@ -900,7 +900,7 @@
             alert('Please select a booking to complete.');
             return false;
         }
-        return confirm('Confirm completing this trip and releasing assigned vehicle & driver to available?');
+        return confirm('Has the customer been successfully dropped?');
     }
 </script>
 <script>

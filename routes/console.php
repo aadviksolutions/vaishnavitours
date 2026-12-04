@@ -23,7 +23,7 @@ Artisan::command('vaishnavi:send-reminders', function () {
 
     // 1. Upcoming trips within 24 hours
     $upcomingBookings = Booking::where('travel_date', $tomorrow)
-        ->whereIn('booking_status', ['Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned'])
+        ->whereIn('booking_status', [Booking::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned'])
         ->get();
 
     $this->info("Found {$upcomingBookings->count()} upcoming trip(s) scheduled for tomorrow.");
@@ -51,8 +51,8 @@ Artisan::command('vaishnavi:send-reminders', function () {
 
     // 2. Pending payment balance reminders
     $pendingBookings = Booking::where('balance_amount', '>', 0)
-        ->whereIn('booking_status', ['Confirmed', 'Vehicle Assigned', 'Driver Assigned', 'Completed'])
-        ->where('travel_date', '<=', now()->toDateString())
+        ->where('booking_status', '!=', Booking::STATUS_CANCELLED)
+        ->where('travel_date', '<=', now('Asia/Kolkata')->toDateString())
         ->get();
 
     $this->info("Found {$pendingBookings->count()} booking(s) with pending balances.");
@@ -139,7 +139,8 @@ Artisan::command('vaishnavi:backup-db', function () {
     $this->info('Database backup completed successfully.');
 })->purpose('Create a secure, timestamped backup snapshot of the database');
 
-// Schedule tasks
+// Schedule tasks (All evaluated in Asia/Kolkata IST)
+Schedule::command('bookings:process-lifecycle')->everyMinute()->withoutOverlapping();
 Schedule::command('vaishnavi:send-reminders')->dailyAt('08:00');
 Schedule::command('vaishnavi:backup-db')->dailyAt('02:00');
 Schedule::command('whatsapp:travel-reminders')->dailyAt('09:00'); // WhatsApp travel reminders

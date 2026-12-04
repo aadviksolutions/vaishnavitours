@@ -19,23 +19,50 @@ use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\VehicleCategory;
 use App\Models\VehicleModel;
+use App\Services\BookingLifecycleService;
 use App\Services\BookingService;
 use App\Services\GoogleMapsRoutingService;
 use App\Services\PaymentService;
 use App\Services\RateQuoteService;
 use App\Support\PhoneHelper;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
 class AdminBookingController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, BookingLifecycleService $lifecycleService)
     {
+        // Catch up any due Upcoming -> Running transitions immediately on load
+        $lifecycleService->processDueBookings();
+
         $query = Booking::with(['customer.customer', 'vehicle', 'driver', 'payments', 'trip']);
 
+        $activeTab = strtolower((string) $request->input('tab', 'all'));
+        if (! in_array($activeTab, ['all', 'upcoming', 'running', 'completed', 'cancelled'], true)) {
+            $activeTab = 'all';
+        }
+
+        if ($activeTab !== 'all') {
+            $tabMap = [
+                'upcoming' => [Booking::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned'],
+                'running' => [Booking::STATUS_RUNNING, 'Trip Started', 'On The Way'],
+                'completed' => [Booking::STATUS_COMPLETED],
+                'cancelled' => [Booking::STATUS_CANCELLED],
+            ];
+            $query->whereIn('booking_status', $tabMap[$activeTab]);
+        }
+
         if ($request->filled('status')) {
-            $query->where('booking_status', $request->status);
+            $reqStatus = $request->status;
+            if ($reqStatus === Booking::STATUS_UPCOMING) {
+                $query->whereIn('booking_status', [Booking::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned']);
+            } elseif ($reqStatus === Booking::STATUS_RUNNING) {
+                $query->whereIn('booking_status', [Booking::STATUS_RUNNING, 'Trip Started', 'On The Way']);
+            } else {
+                $query->where('booking_status', $reqStatus);
+            }
         }
 
         if ($request->filled('category')) {
@@ -47,13 +74,17 @@ class AdminBookingController extends Controller
             if ($f === 'unassigned') {
                 $query->where(function ($q) {
                     $q->whereNull('driver_id')->orWhereNull('vehicle_id');
-                })->whereNotIn('booking_status', ['Completed', 'Cancelled']);
+                })->whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED]);
             } elseif ($f === 'unassigned_driver') {
-                $query->whereNull('driver_id')->whereNotIn('booking_status', ['Completed', 'Cancelled']);
+                $query->whereNull('driver_id')->whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED]);
             } elseif ($f === 'unassigned_vehicle') {
-                $query->whereNull('vehicle_id')->whereNotIn('booking_status', ['Completed', 'Cancelled']);
+                $query->whereNull('vehicle_id')->whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED]);
             } elseif ($f === 'upcoming') {
-                $query->where('travel_date', '>', now()->toDateString())->whereNotIn('booking_status', ['Completed', 'Cancelled']);
+                $query->whereIn('booking_status', [Booking::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned']);
+            } elseif ($f === 'running') {
+                $query->whereIn('booking_status', [Booking::STATUS_RUNNING, 'Trip Started', 'On The Way']);
+            } elseif ($f === 'payment_pending') {
+                $query->paymentPending();
             }
         }
 
@@ -62,7 +93,18 @@ class AdminBookingController extends Controller
         }
 
         if ($request->filled('payment_status')) {
-            $query->where('payment_status', $request->payment_status);
+            $ps = $request->payment_status;
+            if ($ps === 'pending_all') {
+                $query->paymentPending();
+            } elseif ($ps === Booking::PAY_UNPAID) {
+                $query->whereIn('payment_status', [Booking::PAY_UNPAID, 'Pending']);
+            } elseif ($ps === Booking::PAY_PARTIAL) {
+                $query->whereIn('payment_status', [Booking::PAY_PARTIAL, 'Partial']);
+            } elseif ($ps === Booking::PAY_PAID) {
+                $query->whereIn('payment_status', [Booking::PAY_PAID, 'Paid']);
+            } else {
+                $query->where('payment_status', $ps);
+            }
         }
 
         if ($request->filled('trip_type')) {
@@ -84,13 +126,22 @@ class AdminBookingController extends Controller
 
         $bookings = $query->latest()->paginate(15)->withQueryString();
 
+        $tabCounts = [
+            'all' => Booking::count(),
+            'upcoming' => Booking::whereIn('booking_status', [Booking::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned'])->count(),
+            'running' => Booking::whereIn('booking_status', [Booking::STATUS_RUNNING, 'Trip Started', 'On The Way'])->count(),
+            'completed' => Booking::where('booking_status', Booking::STATUS_COMPLETED)->count(),
+            'cancelled' => Booking::where('booking_status', Booking::STATUS_CANCELLED)->count(),
+            'payment_pending' => Booking::paymentPending()->count(),
+        ];
+
         // Allow assigning any active vehicle and driver (multiple trips supported)
         $availableVehicles = Vehicle::where('status', '!=', 'Inactive')->orderBy('name')->get();
         $availableDrivers = Driver::where('status', '!=', 'Inactive')->orderBy('name')->get();
         $allVehicles = $availableVehicles;
         $allDrivers = $availableDrivers;
 
-        return view('admin.bookings.index', compact('bookings', 'availableVehicles', 'availableDrivers', 'allVehicles', 'allDrivers'));
+        return view('admin.bookings.index', compact('bookings', 'availableVehicles', 'availableDrivers', 'allVehicles', 'allDrivers', 'activeTab', 'tabCounts'));
     }
 
     public function create(Request $request)
@@ -466,11 +517,26 @@ class AdminBookingController extends Controller
         $total = (float) $booking->total_amount;
         $paid = (float) ($data['paid_amount'] ?? 0);
         $balance = max(0, $total - $paid);
+        $rawBookingStatus = $data['booking_status'] ?? Booking::STATUS_UPCOMING;
+        $normalizedStatus = match ($rawBookingStatus) {
+            'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned', Booking::STATUS_UPCOMING => Booking::STATUS_UPCOMING,
+            'Trip Started', 'On The Way', Booking::STATUS_RUNNING => Booking::STATUS_RUNNING,
+            Booking::STATUS_COMPLETED => Booking::STATUS_COMPLETED,
+            Booking::STATUS_CANCELLED => Booking::STATUS_CANCELLED,
+            default => Booking::STATUS_UPCOMING,
+        };
+        $nowIst = Carbon::now('Asia/Kolkata');
 
         $booking->update([
-            'booking_status' => $data['booking_status'],
+            'booking_status' => $normalizedStatus,
+            'confirmed_at' => $booking->confirmed_at ?? $nowIst,
+            'running_at' => $normalizedStatus === Booking::STATUS_RUNNING ? ($booking->running_at ?? $nowIst) : null,
+            'dropped_at' => $normalizedStatus === Booking::STATUS_COMPLETED ? ($booking->dropped_at ?? $nowIst) : null,
+            'completed_at' => $normalizedStatus === Booking::STATUS_COMPLETED ? ($booking->completed_at ?? $nowIst) : null,
+            'completed_by' => $normalizedStatus === Booking::STATUS_COMPLETED ? Auth::id() : null,
             'payment_status' => $data['payment_status'],
             'total_amount' => $total,
+            'advance_amount' => $paid > 0 ? $paid : 0,
             'paid_amount' => $paid,
             'balance_amount' => $balance,
             'vehicle_id' => $data['vehicle_id'] ?? $booking->vehicle_id,
@@ -483,6 +549,11 @@ class AdminBookingController extends Controller
             'travel_partner_notes' => $data['travel_partner_notes'] ?? null,
             'notes' => $data['notes'] ?? $booking->notes,
         ]);
+
+        if ($booking->isUpcoming()) {
+            app(BookingLifecycleService::class)->recalculateScheduleEligibility($booking, Auth::user());
+            $booking->refresh();
+        }
 
         // Permanently persist/update Travel Partner record for future bookings
         if ($data['booking_category'] === 'TP' || ! empty($data['travel_partner_name'])) {
@@ -612,7 +683,15 @@ class AdminBookingController extends Controller
 
         $balance = max(0, $totalAmount - $paidAmount);
         $oldStatus = $booking->booking_status;
-        $newStatus = $data['booking_status'];
+        $oldTravelDate = $booking->travel_date?->format('Y-m-d');
+        $oldTravelTime = (string) $booking->travel_time;
+        $newStatus = match ($data['booking_status']) {
+            'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned', Booking::STATUS_UPCOMING => Booking::STATUS_UPCOMING,
+            'Trip Started', 'On The Way', Booking::STATUS_RUNNING => Booking::STATUS_RUNNING,
+            Booking::STATUS_COMPLETED => Booking::STATUS_COMPLETED,
+            Booking::STATUS_CANCELLED => Booking::STATUS_CANCELLED,
+            default => Booking::STATUS_UPCOMING,
+        };
 
         $categoryId = $data['vehicle_category_id'] ?? null;
         $categoryName = $data['vehicle_category'] ?? null;
@@ -763,36 +842,51 @@ class AdminBookingController extends Controller
                 'vehicle_id' => $booking->vehicle_id,
                 'driver_id' => $booking->driver_id,
                 'status' => $newStatus,
-                'trip_status' => $newStatus,
             ]);
         }
 
-        // Record history if status changed
-        if ($oldStatus !== $newStatus) {
-            BookingStatusHistory::create([
-                'booking_id' => $booking->id,
-                'changed_by' => Auth::id(),
-                'old_status' => $oldStatus,
-                'new_status' => $newStatus,
-                'remarks' => "Details updated by administrator; status set to {$newStatus}.",
-                'comment' => "Details updated by administrator; status set to {$newStatus}.",
-                'created_at' => now(),
-            ]);
+        $lifecycleService = app(BookingLifecycleService::class);
 
-            if (in_array($newStatus, ['Completed', 'Cancelled'], true)) {
-                if ($booking->vehicle_id) {
-                    $veh = Vehicle::find($booking->vehicle_id);
-                    if ($veh && ! in_array($veh->status, ['Maintenance', 'Inactive'], true)) {
-                        $veh->update(['status' => 'Available']);
-                    }
+        // Handle status changes or schedule updates safely through lifecycle service
+        if ($oldStatus !== $newStatus) {
+            if ($newStatus === Booking::STATUS_COMPLETED) {
+                $booking->update(['booking_status' => $oldStatus]);
+                $lifecycleService->markAsDropped($booking, Auth::user(), 'Marked Completed from booking edit screen.');
+            } elseif ($newStatus === Booking::STATUS_RUNNING) {
+                $booking->update(['booking_status' => $oldStatus]);
+                $lifecycleService->transitionToRunning($booking, 'admin', Auth::user(), 'Status set to Running by administrator.');
+            } else {
+                if ($newStatus === Booking::STATUS_CANCELLED) {
+                    $booking->update(['cancelled_at' => $booking->cancelled_at ?? Carbon::now('Asia/Kolkata')]);
                 }
-                if ($booking->driver_id) {
-                    $drv = Driver::find($booking->driver_id);
-                    if ($drv && $drv->status !== 'Inactive') {
-                        $drv->update(['status' => 'Available']);
+
+                $lifecycleService->recordActivity(
+                    $booking,
+                    $newStatus === Booking::STATUS_CANCELLED ? 'booking_cancelled' : 'status_updated',
+                    $oldStatus,
+                    $newStatus,
+                    "Details updated by administrator; status set to {$newStatus}.",
+                    'admin',
+                    Auth::user()
+                );
+
+                if (in_array($newStatus, [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED], true)) {
+                    if ($booking->vehicle_id) {
+                        $veh = Vehicle::find($booking->vehicle_id);
+                        if ($veh && ! in_array($veh->status, ['Maintenance', 'Inactive'], true)) {
+                            $veh->update(['status' => 'Available']);
+                        }
+                    }
+                    if ($booking->driver_id) {
+                        $drv = Driver::find($booking->driver_id);
+                        if ($drv && $drv->status !== 'Inactive') {
+                            $drv->update(['status' => 'Available']);
+                        }
                     }
                 }
             }
+        } elseif ($oldTravelDate !== $data['travel_date'] || $oldTravelTime !== (string) $data['travel_time']) {
+            $lifecycleService->recalculateScheduleEligibility($booking->fresh(), Auth::user());
         }
 
         $paymentService->syncInvoice($booking);
@@ -802,17 +896,17 @@ class AdminBookingController extends Controller
     }
 
     /**
-     * Action: Confirm Booking (Pending -> Confirmed)
+     * Action: Confirm Booking -> Upcoming
      */
     public function confirm(Booking $booking, BookingService $bookingService)
     {
-        if ($booking->booking_status !== 'Pending') {
-            return back()->with('error', "Only Pending bookings can be confirmed. Current status: {$booking->booking_status}");
+        if ($booking->isCancelled() || $booking->isCompleted()) {
+            return back()->with('error', "Cannot confirm a {$booking->booking_status} booking.");
         }
 
-        $bookingService->updateStatus($booking, 'Confirmed', 'Booking confirmed by central dispatch administrator.', Auth::user());
+        $bookingService->updateStatus($booking, Booking::STATUS_UPCOMING, 'Booking confirmed as Upcoming by administrator.', Auth::user());
 
-        return back()->with('success', "Booking #{$booking->booking_id} has been confirmed!");
+        return back()->with('success', "Booking #{$booking->booking_id} is confirmed as Upcoming!");
     }
 
     /**
@@ -992,26 +1086,37 @@ class AdminBookingController extends Controller
             return back()->with('error', 'Validation Error: Paid Amount cannot be greater than Total Fare Amount.');
         }
 
+        $previousPaid = (float) $booking->paid_amount;
         $balance = max(0, $total - $paid);
 
-        $paymentStatus = 'Pending';
-        if ($total > 0 && $paid >= $total) {
-            $paymentStatus = 'Paid';
-        } elseif ($paid > 0) {
-
-            $paymentStatus = 'Partial';
+        $booking->total_amount = $total;
+        $booking->paid_amount = $paid;
+        $booking->balance_amount = $balance;
+        if ((float) ($booking->advance_amount ?? 0) <= 0 && $paid > 0 && $previousPaid <= 0) {
+            $booking->advance_amount = $paid;
         }
+        $booking->recalculateFinancials();
+        $booking->save();
 
-        $booking->update([
-            'total_amount' => $total,
-            'paid_amount' => $paid,
-            'balance_amount' => $balance,
-            'payment_status' => $paymentStatus,
-        ]);
+        app(BookingLifecycleService::class)->recordActivity(
+            $booking,
+            'payment_received',
+            $booking->booking_status,
+            $booking->booking_status,
+            "Billing updated by admin. Total: ₹{$total}, Received: ₹{$paid}, Balance: ₹{$booking->balance_amount} ({$booking->payment_status}).",
+            'admin',
+            Auth::user(),
+            [
+                'total_amount' => $total,
+                'paid_amount' => $paid,
+                'balance_amount' => (float) $booking->balance_amount,
+                'payment_status' => $booking->payment_status,
+            ]
+        );
 
         $paymentService->syncInvoice($booking);
 
-        return back()->with('success', "Billing amounts updated for Booking #{$booking->booking_id}! Total: ₹{$total}, Paid: ₹{$paid}, Balance: ₹{$balance}.");
+        return back()->with('success', "Billing amounts updated for Booking #{$booking->booking_id}! Total: ₹{$total}, Paid: ₹{$paid}, Balance: ₹{$booking->balance_amount} ({$booking->payment_status}).");
     }
 
     /**
@@ -1067,83 +1172,39 @@ class AdminBookingController extends Controller
     }
 
     /**
-     * Action: 1-Click Complete Booking & Free Vehicle/Driver
+     * Action: Mark Customer as Successfully Dropped -> Completed Booking with independent payment check
      */
-    public function completeTrip(Request $request, Booking $booking, BookingService $bookingService)
+    public function markDropped(Request $request, Booking $booking, BookingLifecycleService $lifecycleService)
     {
-        $remarks = $request->input('remarks') ?: 'Trip marked completed by admin.';
+        $request->validate([
+            'dropped_at' => 'nullable|date',
+            'remarks' => 'nullable|string|max:500',
+        ]);
+
+        $droppedAt = $request->filled('dropped_at')
+            ? Carbon::parse($request->dropped_at, 'Asia/Kolkata')
+            : Carbon::now('Asia/Kolkata');
+        $remarks = $request->input('remarks') ?: null;
 
         try {
-            $bookingService->updateStatus($booking, 'Completed', $remarks, Auth::user());
-        } catch (\Throwable $e) {
-            $oldStatus = $booking->booking_status;
-            $booking->update(['booking_status' => 'Completed']);
-
-            BookingStatusHistory::create([
-                'booking_id' => $booking->id,
-                'changed_by' => Auth::id(),
-                'old_status' => $oldStatus,
-                'new_status' => 'Completed',
-                'remarks' => $remarks,
-                'comment' => $remarks,
-                'created_at' => now(),
-            ]);
+            $completed = $lifecycleService->markAsDropped($booking, Auth::user(), $remarks, $droppedAt);
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
         }
 
-        // Release vehicles (only if not assigned to other active trips)
-        $releasedVehicles = [];
-        $vehicleIds = array_filter(array_unique([$booking->vehicle_id, $booking->trip?->vehicle_id]));
-        foreach ($vehicleIds as $vId) {
-            $veh = Vehicle::find($vId);
-            if ($veh && ! in_array($veh->status, ['Maintenance', 'Inactive'], true)) {
-                $hasOther = Booking::where('vehicle_id', $veh->id)
-                    ->where('id', '!=', $booking->id)
-                    ->whereNotIn('booking_status', ['Completed', 'Cancelled'])
-                    ->exists();
-                if (! $hasOther) {
-                    $veh->update(['status' => 'Available']);
-                }
-                $releasedVehicles[] = "{$veh->name} ({$veh->registration_number})";
-            }
-        }
+        $paySummary = (float) $completed->balance_amount > 0
+            ? "Payment Status: {$completed->payment_status} (Pending Balance: ₹".number_format((float) $completed->balance_amount, 2).')'
+            : "Payment Status: {$completed->payment_status}";
 
-        // Release drivers (only if not assigned to other active trips)
-        $releasedDrivers = [];
-        $driverIds = array_filter(array_unique([$booking->driver_id, $booking->trip?->driver_id]));
-        foreach ($driverIds as $dId) {
-            $drv = Driver::find($dId);
-            if ($drv && $drv->status !== 'Inactive') {
-                $hasOther = Booking::where('driver_id', $drv->id)
-                    ->where('id', '!=', $booking->id)
-                    ->whereNotIn('booking_status', ['Completed', 'Cancelled'])
-                    ->exists();
-                if (! $hasOther) {
-                    $drv->update(['status' => 'Available']);
-                }
-                $releasedDrivers[] = $drv->name;
-            }
-        }
+        return back()->with('success', "Customer marked as dropped. Booking #{$completed->booking_id} is now Completed! {$paySummary}");
+    }
 
-        // If trip exists, sync its status too
-        if ($booking->trip) {
-            $booking->trip->update([
-                'status' => 'Completed',
-                'journey_status' => 'Journey Completed',
-                'completed_at' => $booking->trip->completed_at ?: now(),
-                'trip_status' => ((float) $booking->balance_amount <= 0) ? 'Closed' : 'Open',
-            ]);
-        }
-
-        $releasedInfo = [];
-        if (! empty($releasedVehicles)) {
-            $releasedInfo[] = 'Vehicle: '.implode(', ', $releasedVehicles);
-        }
-        if (! empty($releasedDrivers)) {
-            $releasedInfo[] = 'Driver: '.implode(', ', $releasedDrivers);
-        }
-        $fleetMsg = ! empty($releasedInfo) ? ' ['.implode(' | ', $releasedInfo).' are now AVAILABLE]' : '';
-
-        return back()->with('success', "✓ Booking #{$booking->booking_id} marked as COMPLETED!{$fleetMsg}");
+    /**
+     * Action: 1-Click Complete Booking & Free Vehicle/Driver (delegates cleanly to markAsDropped)
+     */
+    public function completeTrip(Request $request, Booking $booking, BookingLifecycleService $lifecycleService)
+    {
+        return $this->markDropped($request, $booking, $lifecycleService);
     }
 
     /**

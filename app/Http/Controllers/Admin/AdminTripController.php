@@ -3,23 +3,33 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\BookingStatusHistory;
+use App\Models\Booking;
 use App\Models\Trip;
-use App\Services\BookingService;
+use App\Services\BookingLifecycleService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 
 class AdminTripController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, BookingLifecycleService $lifecycleService)
     {
+        $lifecycleService->processDueBookings();
+
         $query = Trip::with(['booking.customer', 'vehicle', 'driver']);
 
         if ($request->filled('status')) {
-            $query->where(function ($q) use ($request) {
-                $q->where('status', $request->status)
-                    ->orWhere('trip_status', $request->status);
+            $reqStatus = $request->status;
+            $query->where(function ($q) use ($reqStatus) {
+                if ($reqStatus === Booking::STATUS_RUNNING || $reqStatus === 'Trip Started') {
+                    $q->whereIn('status', [Booking::STATUS_RUNNING, 'Trip Started', 'On The Way']);
+                } elseif ($reqStatus === Booking::STATUS_UPCOMING) {
+                    $q->whereIn('status', [Booking::STATUS_UPCOMING, 'Pending', 'Confirmed', 'Vehicle Assigned', 'Driver Assigned', 'Scheduled']);
+                } else {
+                    $q->where('status', $reqStatus)
+                        ->orWhere('trip_status', $reqStatus);
+                }
             });
         }
 
@@ -69,7 +79,7 @@ class AdminTripController extends Controller
         return view('admin.trips.show', compact('trip'));
     }
 
-    public function update(Request $request, Trip $trip, BookingService $bookingService)
+    public function update(Request $request, Trip $trip, BookingLifecycleService $lifecycleService)
     {
         $data = $request->validate([
             'status' => 'required|string',
@@ -78,33 +88,39 @@ class AdminTripController extends Controller
             'route_notes' => 'nullable|string',
         ]);
 
-        $newStatus = $data['status'];
+        $rawStatus = $data['status'];
+        $canonicalStatus = match ($rawStatus) {
+            'Trip Started', 'On The Way', 'Ongoing', Booking::STATUS_RUNNING => Booking::STATUS_RUNNING,
+            'Completed', 'Journey Completed', Booking::STATUS_COMPLETED => Booking::STATUS_COMPLETED,
+            'Cancelled', Booking::STATUS_CANCELLED => Booking::STATUS_CANCELLED,
+            default => Booking::STATUS_UPCOMING,
+        };
+        $nowIst = Carbon::now('Asia/Kolkata');
 
         $update = [
-            'status' => $newStatus,
+            'status' => $canonicalStatus,
             'start_odometer' => $data['start_odometer'],
             'end_odometer' => $data['end_odometer'],
             'route_notes' => $data['route_notes'],
             'notes' => $data['route_notes'],
         ];
 
-        if ($newStatus === 'Trip Started' && ! $trip->started_at) {
-            $update['started_at'] = now();
+        if ($canonicalStatus === Booking::STATUS_RUNNING && ! $trip->started_at) {
+            $update['started_at'] = $nowIst;
             $update['journey_status'] = 'Ongoing';
             $update['trip_status'] = 'Open';
-        } elseif ($newStatus === 'Completed' || $newStatus === 'Journey Completed') {
+        } elseif ($canonicalStatus === Booking::STATUS_COMPLETED) {
             if (! $trip->completed_at) {
-                $update['completed_at'] = now();
+                $update['completed_at'] = $nowIst;
             }
             $update['journey_status'] = 'Journey Completed';
 
-            // Critical Business Rule: Trip remains Open / Incomplete if balance is pending
             $booking = $trip->booking;
             if ($booking && (float) $booking->balance_amount > 0) {
                 $update['trip_status'] = 'Open';
             } else {
                 $update['trip_status'] = 'Closed';
-                $update['closed_at'] = now();
+                $update['closed_at'] = $nowIst;
                 $update['closed_by'] = Auth::id();
                 $update['closure_reason'] = 'Payment and journey both completed.';
             }
@@ -112,24 +128,11 @@ class AdminTripController extends Controller
 
         $trip->update($update);
 
-        $canonicalStatus = ($newStatus === 'Journey Completed') ? 'Completed' : $newStatus;
-
-        if ($trip->booking && $trip->booking->booking_status !== $canonicalStatus) {
-            try {
-                $bookingService->updateStatus($trip->booking, $canonicalStatus, "Trip tracking updated status to {$canonicalStatus}.", Auth::user());
-            } catch (\Throwable $e) {
-                $oldStatus = $trip->booking->booking_status;
-                $trip->booking->update(['booking_status' => $canonicalStatus]);
-
-                BookingStatusHistory::create([
-                    'booking_id' => $trip->booking_id,
-                    'changed_by' => Auth::id(),
-                    'old_status' => $oldStatus,
-                    'new_status' => $canonicalStatus,
-                    'remarks' => "Trip console updated status to {$canonicalStatus}.",
-                    'comment' => "Trip console updated status to {$canonicalStatus}.",
-                    'created_at' => now(),
-                ]);
+        if ($trip->booking) {
+            if ($canonicalStatus === Booking::STATUS_RUNNING && ! $trip->booking->isRunning() && ! $trip->booking->isCompleted() && ! $trip->booking->isCancelled()) {
+                $lifecycleService->transitionToRunning($trip->booking, 'admin', Auth::user(), 'Trip console started trip.');
+            } elseif ($canonicalStatus === Booking::STATUS_COMPLETED && ! $trip->booking->isCompleted() && ! $trip->booking->isCancelled()) {
+                $lifecycleService->markAsDropped($trip->booking, Auth::user(), $data['route_notes'] ?: 'Customer dropped via Trip console.');
             }
         }
 
@@ -217,19 +220,20 @@ class AdminTripController extends Controller
     /**
      * Action: 1-Click Complete Trip & Release Vehicle and Driver
      */
-    public function completeTrip(Request $request, Trip $trip, BookingService $bookingService)
+    public function completeTrip(Request $request, Trip $trip, BookingLifecycleService $lifecycleService)
     {
         $startOdo = $request->filled('start_odometer') ? (int) $request->input('start_odometer') : $trip->start_odometer;
         $endOdo = $request->filled('end_odometer') ? (int) $request->input('end_odometer') : $trip->end_odometer;
         $notes = $request->input('route_notes') ?: ($trip->route_notes ?: 'Trip completed by admin.');
+        $nowIst = Carbon::now('Asia/Kolkata');
 
         $booking = $trip->booking;
         $balance = (float) ($booking?->balance_amount ?? 0);
 
         $tripUpdate = [
-            'status' => 'Completed',
+            'status' => Booking::STATUS_COMPLETED,
             'journey_status' => 'Journey Completed',
-            'completed_at' => $trip->completed_at ?: now(),
+            'completed_at' => $trip->completed_at ?: $nowIst,
             'start_odometer' => $startOdo,
             'end_odometer' => $endOdo,
             'route_notes' => $notes,
@@ -238,34 +242,17 @@ class AdminTripController extends Controller
 
         if ($balance <= 0) {
             $tripUpdate['trip_status'] = 'Closed';
-            $tripUpdate['closed_at'] = now();
+            $tripUpdate['closed_at'] = $nowIst;
             $tripUpdate['closed_by'] = Auth::id();
             $tripUpdate['closure_reason'] = 'Journey completed and fully settled.';
         } else {
-            // Keep trip_status Open so finance/accounts can track pending payment, while journey is finished
             $tripUpdate['trip_status'] = 'Open';
         }
 
         $trip->update($tripUpdate);
 
-        // Update booking status
-        if ($booking && $booking->booking_status !== 'Completed') {
-            try {
-                $bookingService->updateStatus($booking, 'Completed', $notes, Auth::user());
-            } catch (\Throwable $e) {
-                $oldStatus = $booking->booking_status;
-                $booking->update(['booking_status' => 'Completed']);
-
-                BookingStatusHistory::create([
-                    'booking_id' => $booking->id,
-                    'changed_by' => Auth::id(),
-                    'old_status' => $oldStatus,
-                    'new_status' => 'Completed',
-                    'remarks' => "Trip completed: {$notes}",
-                    'comment' => "Trip completed: {$notes}",
-                    'created_at' => now(),
-                ]);
-            }
+        if ($booking && ! $booking->isCompleted() && ! $booking->isCancelled()) {
+            $lifecycleService->markAsDropped($booking, Auth::user(), $notes, $nowIst);
         }
 
         // Release assigned vehicles and drivers to Available if no other active trips

@@ -14,11 +14,12 @@ class PaymentService
     public function __construct(private readonly WhatsappService $whatsapp) {}
 
     /**
-     * Record a payment against a booking, update balances and generate/update invoice.
+     * Record a payment against a booking, update balances independently from booking_status, and generate/update invoice.
      */
     public function recordPayment(Booking $booking, array $data, ?User $recordedBy = null): Payment
     {
-        return DB::transaction(function () use ($booking, $data) {
+        return DB::transaction(function () use ($booking, $data, $recordedBy) {
+            $booking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
             $amount = (float) $data['amount'];
 
             $payment = Payment::create([
@@ -30,25 +31,37 @@ class PaymentService
                 'currency' => 'INR',
                 'payment_method' => $data['payment_method'] ?? 'Cash',
                 'status' => $data['status'] ?? 'Success',
-                'paid_at' => now(),
+                'paid_at' => now('Asia/Kolkata'),
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            // If payment succeeded, update booking amounts
+            // If payment succeeded, update booking financial totals ONLY (never alter trip completion status)
             if ($payment->status === 'Success') {
-                $newPaid = (float) $booking->paid_amount + $amount;
-                $newBalance = max(0, (float) $booking->total_amount - $newPaid);
+                $wasZeroPaid = (float) $booking->paid_amount <= 0;
+                $newPaid = round((float) $booking->paid_amount + $amount, 2);
 
-                $paymentStatus = 'Partial';
-                if ($newBalance <= 0) {
-                    $paymentStatus = 'Paid';
+                if ($wasZeroPaid && $newPaid < (float) $booking->total_amount && (float) ($booking->advance_amount ?? 0) <= 0) {
+                    $booking->advance_amount = $amount;
                 }
 
-                $booking->update([
-                    'paid_amount' => $newPaid,
-                    'balance_amount' => $newBalance,
-                    'payment_status' => $paymentStatus,
-                ]);
+                $booking->paid_amount = $newPaid;
+                $booking->recalculateFinancials();
+                $booking->save();
+
+                app(BookingLifecycleService::class)->recordActivity(
+                    $booking,
+                    'payment_received',
+                    $booking->booking_status,
+                    $booking->booking_status,
+                    'Payment of ₹'.number_format($amount, 2).' received via '.$payment->payment_method.' (Ref: '.$payment->transaction_id."). Payment Status: {$booking->payment_status}. Balance: ₹".number_format((float) $booking->balance_amount, 2).'.',
+                    $recordedBy ? 'admin' : 'gateway',
+                    $recordedBy,
+                    [
+                        'amount' => $amount,
+                        'payment_status' => $booking->payment_status,
+                        'balance_amount' => (float) $booking->balance_amount,
+                    ]
+                );
 
                 // Create or update invoice
                 $this->syncInvoice($booking);
@@ -57,7 +70,7 @@ class PaymentService
                 Notification::create([
                     'user_id' => $booking->customer_id,
                     'title' => 'Payment Received: ₹'.number_format($amount, 2),
-                    'message' => 'We received ₹'.number_format($amount, 2).' for booking #'.$booking->booking_id.'. Remaining balance: ₹'.number_format($newBalance, 2),
+                    'message' => 'We received ₹'.number_format($amount, 2).' for booking #'.$booking->booking_id.'. Remaining balance: ₹'.number_format((float) $booking->balance_amount, 2),
                     'type' => 'payment',
                     'action_url' => '/customer/bookings/'.$booking->id,
                 ]);
@@ -65,7 +78,7 @@ class PaymentService
                 Notification::create([
                     'user_id' => null,
                     'title' => 'Payment Received: '.$booking->booking_id,
-                    'message' => 'Payment received for '.$booking->booking_id.'.',
+                    'message' => 'Payment of ₹'.number_format($amount, 2).' received for '.$booking->booking_id." (Balance: ₹".number_format((float) $booking->balance_amount, 2).').',
                     'type' => 'payment',
                     'action_url' => '/admin/bookings/'.$booking->id,
                 ]);
@@ -89,7 +102,9 @@ class PaymentService
     public function syncInvoice(Booking $booking): Invoice
     {
         $status = 'Unpaid';
-        if ($booking->paid_amount >= $booking->total_amount && $booking->total_amount > 0) {
+        if ($booking->payment_status === Booking::PAY_REFUNDED) {
+            $status = 'Refunded';
+        } elseif ($booking->paid_amount >= $booking->total_amount && $booking->total_amount > 0) {
             $status = 'Paid';
         } elseif ($booking->paid_amount > 0) {
             $status = 'Partially Paid';
@@ -144,7 +159,7 @@ class PaymentService
 
             $newPaid = max(0, (float) $booking->paid_amount - $amount);
             $newBalance = max(0, (float) $booking->total_amount - $newPaid);
-            $paymentStatus = $newPaid <= 0 ? 'Refunded' : 'Partial';
+            $paymentStatus = $newPaid <= 0 ? Booking::PAY_REFUNDED : Booking::PAY_REFUND_PENDING;
 
             $booking->update([
                 'paid_amount' => $newPaid,
@@ -202,23 +217,38 @@ class PaymentService
                 'notes' => 'Online payment verified via Razorpay Checkout',
             ]);
 
-            $newPaid = (float) $booking->paid_amount + $amount;
-            $newBalance = max(0, (float) $booking->total_amount - $newPaid);
-            $paymentStatus = $newBalance <= 0 ? 'Paid' : 'Partial';
+            $booking = Booking::where('id', $booking->id)->lockForUpdate()->firstOrFail();
+            $wasZeroPaid = (float) $booking->paid_amount <= 0;
+            $newPaid = round((float) $booking->paid_amount + $amount, 2);
 
-            $bookingUpdates = [
-                'paid_amount' => $newPaid,
-                'balance_amount' => $newBalance,
-                'payment_status' => $paymentStatus,
-                'razorpay_order_id' => $orderId,
-            ];
-
-            if ($booking->booking_status === 'Pending') {
-                $bookingUpdates['booking_status'] = 'Confirmed';
-                $bookingUpdates['confirmed_at'] = now();
+            if ($wasZeroPaid && $newPaid < (float) $booking->total_amount && (float) ($booking->advance_amount ?? 0) <= 0) {
+                $booking->advance_amount = $amount;
             }
 
-            $booking->update($bookingUpdates);
+            $booking->paid_amount = $newPaid;
+            $booking->razorpay_order_id = $orderId;
+            if ($booking->booking_status === 'Pending') {
+                $booking->booking_status = Booking::STATUS_UPCOMING;
+                $booking->confirmed_at = $booking->confirmed_at ?? now('Asia/Kolkata');
+            }
+            $booking->recalculateFinancials();
+            $booking->save();
+
+            app(BookingLifecycleService::class)->recordActivity(
+                $booking,
+                'payment_received',
+                $booking->booking_status,
+                $booking->booking_status,
+                'Online Razorpay payment of ₹'.number_format($amount, 2)." confirmed (ID: {$paymentId}). Payment Status: {$booking->payment_status}.",
+                'gateway',
+                null,
+                [
+                    'amount' => $amount,
+                    'payment_status' => $booking->payment_status,
+                    'balance_amount' => (float) $booking->balance_amount,
+                ]
+            );
+
             $this->syncInvoice($booking);
 
             if ($booking->customer_id) {
