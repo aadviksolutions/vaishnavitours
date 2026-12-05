@@ -83,4 +83,34 @@ class PhoneHelper
 
         return preg_match(self::VALIDATION_REGEX, trim($phone)) === 1;
     }
+
+    /**
+     * Format any phone number into digits-only international format for wa.me links.
+     */
+    public static function toWhatsappNumber(?string $phone): ?string
+    {
+        $raw = trim((string) $phone);
+        if ($raw === '') {
+            return null;
+        }
+
+        $digits = preg_replace('/\D/', '', $raw);
+        if ($digits === '') {
+            return null;
+        }
+
+        if (str_starts_with($raw, '+')) {
+            return $digits;
+        }
+
+        if (strlen($digits) === 10) {
+            return '91'.$digits;
+        }
+
+        if (strlen($digits) === 11 && str_starts_with($digits, '0')) {
+            return '91'.substr($digits, 1);
+        }
+
+        return $digits;
+    }
 }
