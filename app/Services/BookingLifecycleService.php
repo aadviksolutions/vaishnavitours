@@ -33,6 +33,14 @@ class BookingLifecycleService
      */
     public function processDueBookings(?Carbon $nowIst = null): int
     {
+        try {
+            if (! \Illuminate\Support\Facades\Schema::hasColumn('bookings', 'running_at')) {
+                return 0;
+            }
+        } catch (\Throwable) {
+            return 0;
+        }
+
         $nowIst = $nowIst ? $nowIst->copy()->setTimezone('Asia/Kolkata') : Carbon::now('Asia/Kolkata');
 
         $lock = Cache::lock('vaishnavi:booking_lifecycle_sync', 25);

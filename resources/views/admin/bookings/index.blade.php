@@ -415,7 +415,7 @@
 
                         <!-- Created At -->
                         <td style="font-size: 10.5px; color: #64748B; font-family: ui-monospace, monospace;">
-                            {{ $booking->created_at->format('d/m H:i') }}
+                            {{ $booking->created_at?->setTimezone('Asia/Kolkata')->format('d/m H:i') ?? '-' }}
                         </td>
                     </tr>
                 @empty
