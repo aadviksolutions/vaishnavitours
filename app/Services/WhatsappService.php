@@ -156,24 +156,53 @@ class WhatsappService
             }
         };
 
+        $customerName = $customer?->name ?? 'Valued Customer';
+        $journeyDate = $formatDate($booking->travel_date);
+        $pickupTime = $formatTime($booking->travel_time);
+        $totalAmount = number_format((float) $booking->total_amount, 0);
+        $advanceAmount = number_format((float) (($booking->advance_amount ?? 0) > 0 ? $booking->advance_amount : $booking->paid_amount), 0);
+        $driverName = $driver?->name ?? 'To be assigned';
+        $driverMobile = $driver?->mobile ?? $driver?->phone ?? '';
+        $vehicleType = $booking->effective_vehicle_category ?: ($vehicle?->vehicle_type ?? $booking->vehicle_category ?? 'Standard');
+        $vehicleName = $vehicle?->name ?? $vehicleType;
+        $vehicleNumber = $vehicle?->registration_number ?? '';
+        $tripType = $booking->trip_type ?? 'One-Way';
+
         return [
-            'customer_name' => $customer?->name ?? 'Valued Customer',
+            'customer_name' => $customerName,
+            'Customer_Name' => $customerName,
             'booking_id' => $booking->booking_id,
+            'Booking_ID' => $booking->booking_id,
             'pickup' => $booking->pickup_location,
+            'Pickup_Location' => $booking->pickup_location,
             'destination' => $booking->destination,
-            'travel_date' => $formatDate($booking->travel_date),
-            'travel_time' => $formatTime($booking->travel_time),
-            'vehicle_category' => $booking->vehicle_category ?? 'TBD',
-            'total_amount' => number_format((float) $booking->total_amount, 0),
+            'Destination' => $booking->destination,
+            'travel_date' => $journeyDate,
+            'Journey_Date' => $journeyDate,
+            'travel_time' => $pickupTime,
+            'Pickup_Time' => $pickupTime,
+            'trip_type' => $tripType,
+            'Trip_Type' => $tripType,
+            'vehicle_category' => $vehicleType,
+            'vehicle_type' => $vehicleType,
+            'Vehicle_Type' => $vehicleType,
+            'total_amount' => $totalAmount,
+            'Amount' => $totalAmount,
+            'advance_amount' => $advanceAmount,
+            'Advance' => $advanceAmount,
             'paid_amount' => number_format((float) $booking->paid_amount, 0),
             'balance_amount' => number_format((float) $booking->balance_amount, 0),
-            'payment_status' => $booking->payment_status ?? 'Pending',
+            'payment_status' => $booking->payment_status ?? 'Unpaid',
             'booking_status' => $booking->booking_status,
-            'driver_name' => $driver?->name ?? 'To be assigned',
-            'driver_phone' => $driver?->mobile ?? $driver?->phone ?? '',
-            'vehicle_name' => $vehicle?->name ?? ($booking->vehicle_category ?? 'TBD'),
-            'vehicle_number' => $vehicle?->registration_number ?? '',
-            'company_phone' => Setting::get('phone_primary') ?? '',
+            'driver_name' => $driverName,
+            'Driver_Name' => $driverName,
+            'driver_phone' => $driverMobile,
+            'Driver_Mobile' => $driverMobile,
+            'vehicle_name' => $vehicleName,
+            'Vehicle_Name' => $vehicleName,
+            'vehicle_number' => $vehicleNumber,
+            'Vehicle_Number' => $vehicleNumber,
+            'company_phone' => Setting::get('phone_primary') ?? '9179484443 | 9244784443',
             'feedback_url' => config('app.url').'/feedback',
             'upi_id' => Setting::get('upi_id', config('vaishnavi.upi_id', '9179484443m@pnb')),
             'upi_merchant' => Setting::get('upi_merchant_name', config('vaishnavi.upi_merchant_name', 'VAISHNAVI TOURS')),
